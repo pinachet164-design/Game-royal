@@ -220,6 +220,7 @@ function showMap() {
     if (!window.confirm('Сбросить весь прогресс, серию и монеты?')) return;
     const fresh = resetSave();
     Object.assign(save, fresh);
+    applyHallTheme();
     showMap();
   });
 
