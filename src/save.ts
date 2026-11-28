@@ -1,3 +1,5 @@
+import { HALLS } from './halls';
+
 export interface SaveData {
   stars: Record<number, number>;
   unlocked: number;
@@ -9,6 +11,10 @@ export interface SaveData {
   chestProgress: number;
   daily: { last: string; day: number };
   seenScenes: number[];
+  /** Восстановленные залы королевства. */
+  halls: number[];
+  /** Сколько звёзд уже потрачено на залы. */
+  starsSpent: number;
 }
 
 const KEY = 'royal-family-save-v1';
@@ -26,7 +32,20 @@ function defaults(): SaveData {
     chestProgress: 0,
     daily: { last: '', day: 0 },
     seenScenes: [],
+    halls: [],
+    starsSpent: 0,
   };
+}
+
+function cleanHalls(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  const known = new Set(HALLS.map((hall) => hall.id));
+  const out: number[] = [];
+  for (const item of value) {
+    const id = Number(item);
+    if (known.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 export function loadSave(): SaveData {
@@ -42,6 +61,8 @@ export function loadSave(): SaveData {
       unlocked: Math.max(1, parsed.unlocked ?? 1),
       daily: { ...base.daily, ...(parsed.daily ?? {}) },
       seenScenes: [...(parsed.seenScenes ?? [])],
+      halls: cleanHalls(parsed.halls),
+      starsSpent: Math.max(0, Number(parsed.starsSpent ?? 0) || 0),
     };
   } catch {
     return defaults();

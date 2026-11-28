@@ -14,6 +14,7 @@ import { gemSvg } from './ui/gems';
 import { Sfx } from './audio';
 import { dailyStatus, dateKey, loadSave, persist, resetSave } from './save';
 import { STORY, scenerySvg } from './story';
+import { HALLS, hallById, hallRewardLine, type Hall } from './halls';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const save = loadSave();
@@ -27,6 +28,18 @@ const DAILY_REWARDS = [50, 70, 90, 120, 150, 200, 300];
 
 function totalStars(): number {
   return Object.values(save.stars).reduce((sum, value) => sum + value, 0);
+}
+
+/** Звёзды, которые ещё не потрачены на залы. */
+function starsAvailable(): number {
+  return Math.max(0, totalStars() - save.starsSpent);
+}
+
+function applyHallTheme() {
+  for (const hall of HALLS) document.body.classList.remove(`hall-theme-${hall.id}`);
+  const restored = HALLS.filter((hall) => save.halls.includes(hall.id));
+  const current = restored[restored.length - 1];
+  if (current) document.body.classList.add(`hall-theme-${current.id}`);
 }
 
 function starsMarkup(count: number, size: 'sm' | 'lg' = 'sm'): string {
@@ -131,7 +144,7 @@ function showMap() {
         <div class="logo">Royal <span>Family</span><small>королевский матч</small></div>
         <div class="meta">
           <div class="chip"><span class="chip-icon">🪙</span><b id="coin-value">${save.coins}</b></div>
-          <div class="chip"><span class="chip-icon gold">★</span><b>${totalStars()}</b></div>
+          <div class="chip"><span class="chip-icon gold">★</span><b title="Звёзды на восстановление залов">${starsAvailable()}</b></div>
           <button class="icon-btn" id="sound-toggle" aria-label="Звук">${save.sound ? '🔊' : '🔇'}</button>
         </div>
       </header>
@@ -155,6 +168,8 @@ function showMap() {
       </div>
 
       <div class="streak-bar">🔥 Серия побед: <b>${save.streak}</b> · рекорд <b>${save.bestStreak}</b></div>
+
+      ${hallsMarkup()}
 
       <main class="map-body">${chaptersHtml}</main>
 
@@ -194,6 +209,13 @@ function showMap() {
   app.querySelector<HTMLElement>('#open-chest')?.addEventListener('click', openChest);
   app.querySelector<HTMLElement>('#daily-bonus')?.addEventListener('click', claimDaily);
 
+  app.querySelector<HTMLElement>('.hall-grid')?.addEventListener('click', (event) => {
+    const card = (event.target as HTMLElement).closest<HTMLElement>('[data-hall]');
+    if (!card) return;
+    sfx.click();
+    openHall(Number(card.dataset.hall));
+  });
+
   app.querySelector<HTMLElement>('#reset')?.addEventListener('click', () => {
     if (!window.confirm('Сбросить весь прогресс, серию и монеты?')) return;
     const fresh = resetSave();
@@ -201,6 +223,85 @@ function showMap() {
     showMap();
   });
 
+}
+
+function hallCard(hall: Hall): string {
+  const restored = save.halls.includes(hall.id);
+  const affordable = starsAvailable() >= hall.cost;
+  const state = restored ? 'restored' : affordable ? 'available' : 'locked';
+  return `<button class="hall-card ${state}" data-hall="${hall.id}" aria-label="${hall.name}">
+      <span class="hall-ico">${restored ? hall.icon : '🔒'}</span>
+      <span class="hall-name">${hall.name}</span>
+      <span class="hall-cost">${restored ? '✓ восстановлен' : `★ ${hall.cost}`}</span>
+    </button>`;
+}
+
+function hallsMarkup(): string {
+  const restored = HALLS.filter((hall) => save.halls.includes(hall.id)).length;
+  const allDone = restored === HALLS.length;
+  return `<section class="halls">
+      <div class="halls-head">
+        <h3><span class="chapter-icon">🏰</span>Залы королевства</h3>
+        <span class="halls-count">${restored} / ${HALLS.length}</span>
+      </div>
+      <p class="halls-note">${
+        allDone
+          ? 'Королевство сияет в полном блеске — спасибо, Ваше Величество!'
+          : 'Восстанавливай залы за звёзды: меняется фон королевства и приходят награды.'
+      }</p>
+      <div class="hall-grid">${HALLS.map(hallCard).join('')}</div>
+    </section>`;
+}
+
+function openHall(hallId: number) {
+  const hall = hallById(hallId);
+  if (!hall) return;
+  const restored = save.halls.includes(hall.id);
+  const missing = Math.max(0, hall.cost - starsAvailable());
+
+  openModal(
+    `<div class="hall-preview" style="--hp-top:${hall.theme.top};--hp-deep:${hall.theme.deep};--hp-accent:${hall.theme.accent}">
+       <span class="hall-preview-ico">${hall.icon}</span>
+     </div>
+     <h2>${hall.name}</h2>
+     <p class="muted">${hall.blurb}</p>
+     <div class="reward">${hallRewardLine(hall)}</div>
+     ${
+       restored
+         ? `<p class="hall-status">Зал восстановлен · фон королевства уже сменился</p>
+            <button class="btn primary" data-act="ok">К карте</button>`
+         : `<p class="hall-status">${missing > 0 ? `Не хватает ${missing} ★` : `Стоимость · ★ ${hall.cost}`}</p>
+            <button class="btn primary" data-act="build" ${missing > 0 ? 'disabled' : ''}>Восстановить · ★ ${hall.cost}</button>
+            <button class="btn ghost" data-act="cancel">Позже</button>`
+     }`,
+    (root, close) => {
+      root.querySelector('[data-act="ok"]')?.addEventListener('click', () => {
+        close();
+        showMap();
+      });
+      root.querySelector('[data-act="cancel"]')?.addEventListener('click', () => {
+        close();
+        showMap();
+      });
+      root.querySelector('[data-act="build"]')?.addEventListener('click', () => {
+        if (save.halls.includes(hall.id)) return;
+        if (starsAvailable() < hall.cost) {
+          toast('Не хватает звёзд — проходи уровни');
+          return;
+        }
+        save.starsSpent += hall.cost;
+        save.halls = [...save.halls, hall.id];
+        save.coins += hall.reward.coins;
+        save.chests += hall.reward.chests;
+        persist(save);
+        sfx.win();
+        close();
+        applyHallTheme();
+        showMap();
+        toast(`${hall.name} восстановлен`);
+      });
+    },
+  );
 }
 
 function levelNode(id: number): string {
@@ -716,6 +817,7 @@ function buildLevel(id: number) {
   });
 }
 
+applyHallTheme();
 showMap();
 if (!save.seenScenes.includes(0)) {
   save.seenScenes.push(0);
