@@ -458,7 +458,7 @@ function levelGoalChips(level: Level): string {
         const cells = level.chains.filter((value) => value > 0).length;
         return `<span class="goal"><span class="goal-ico chain">⛓</span>цепи ×${cells}</span>`;
       }
-      return `<span class="goal"><span class="goal-ico">${gemSvg(objective.color)}</span>${objective.count}</span>`;
+      return `<span class="goal"><span class="goal-ico">${gemSvg(objective.color)}</span>собрать ${objective.count}</span>`;
     })
     .join('');
 }
@@ -552,13 +552,13 @@ function buildLevel(id: number) {
     <div class="board-area"><div class="board" id="board"></div></div>
     <div class="level-foot">
       <div class="score-pill">Очки <b id="score">0</b></div>
+      <div class="coin-pill">🪙 <b id="coins">${save.coins}</b></div>
       <div class="boosters">
         <button class="booster undo" id="undo" title="Отменить последний ход" aria-label="Отменить ход" disabled>↩</button>
         <button class="booster" data-booster="hammer" title="Молот: убрать плитку, ящик или цепь"><span class="booster-icon">🔨</span><span class="booster-cost">${COST.hammer}</span></button>
         <button class="booster" data-booster="shuffle" title="Перемешать доску"><span class="booster-icon">🔀</span><span class="booster-cost">${COST.shuffle}</span></button>
         <button class="booster" data-booster="moves" title="Добавить 5 ходов"><span class="booster-icon">+5</span><span class="booster-cost">${COST.moves}</span></button>
       </div>
-      <div class="coin-pill">🪙 <b id="coins">${save.coins}</b></div>
     </div>`;
 
   const boardEl = app.querySelector<HTMLElement>('#board')!;
