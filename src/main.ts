@@ -388,12 +388,32 @@ function buildLevel(id: number) {
   }
   refreshHud();
 
+  function boardPop(text: string, variant = '') {
+    const area = app.querySelector<HTMLElement>('.board-area');
+    if (!area) return;
+    const el = document.createElement('div');
+    el.className = `combo-pop ${variant}`.trim();
+    el.textContent = text;
+    area.appendChild(el);
+    setTimeout(() => el.remove(), 950);
+  }
+
+  const SPECIAL_NAMES: Record<string, string> = {
+    row: 'Полосатый камень',
+    col: 'Полосатый камень',
+    bomb: 'Бомба!',
+    rainbow: 'Радуга!',
+  };
+
   async function playSteps(steps: Step[]) {
     for (const step of steps) {
       if (!alive) return;
       if (step.kind === 'clear') {
         view.flashClear(step.cleared);
         sfx.match(step.combo);
+        if (step.combo >= 2) boardPop(`Комбо ×${step.combo}`, step.combo >= 4 ? 'hot' : '');
+        const made = step.spawned.find((spawn) => spawn.tile.special !== 'none');
+        if (made) boardPop(SPECIAL_NAMES[made.tile.special] ?? '', 'spawn');
         if (step.jellyHits.length > 0) {
           for (const idx of step.jellyHits) {
             displayJelly[idx] = Math.max(0, displayJelly[idx] - 1);
@@ -565,26 +585,9 @@ function buildLevel(id: number) {
     );
   }
 
-  boardEl.addEventListener('pointerdown', (event) => {
-    if (busy || finished || !alive) return;
-    const index = view.indexFromEvent(event);
-    if (index < 0) return;
+  const SWIPE_DISTANCE = 14;
 
-    if (hammerMode) {
-      hammerMode = false;
-      boardEl.classList.remove('hammer');
-      if (save.coins < COST.hammer) {
-        toast('Не хватает монет');
-        return;
-      }
-      save.coins -= COST.hammer;
-      persist(save);
-      refreshHud();
-      sfx.crack();
-      void useHammer(index);
-      return;
-    }
-
+  function handleTap(index: number) {
     if (selected === index) {
       selected = -1;
       view.select(-1);
@@ -611,6 +614,64 @@ function buildLevel(id: number) {
       view.select(index);
       sfx.click();
     }
+  }
+
+  function handleSwipe(from: number, dx: number, dy: number) {
+    const x = from % size;
+    const y = Math.floor(from / size);
+    const horizontal = Math.abs(dx) > Math.abs(dy);
+    const tx = x + (horizontal ? (dx > 0 ? 1 : -1) : 0);
+    const ty = y + (horizontal ? 0 : dy > 0 ? 1 : -1);
+    selected = -1;
+    view.select(-1);
+    if (tx < 0 || ty < 0 || tx >= size || ty >= size) return;
+    const to = ty * size + tx;
+    if (state.chains[from] > 0 || state.chains[to] > 0) {
+      toast('Цепь держит камень — разбей её совпадением');
+      sfx.bad();
+      return;
+    }
+    void doSwap(from, to);
+  }
+
+  let gesture: { index: number; x: number; y: number } | null = null;
+
+  boardEl.addEventListener('pointerdown', (event) => {
+    if (busy || finished || !alive) return;
+    const index = view.indexFromEvent(event);
+    if (index < 0) return;
+
+    if (hammerMode) {
+      hammerMode = false;
+      boardEl.classList.remove('hammer');
+      if (save.coins < COST.hammer) {
+        toast('Не хватает монет');
+        return;
+      }
+      save.coins -= COST.hammer;
+      persist(save);
+      refreshHud();
+      sfx.crack();
+      void useHammer(index);
+      return;
+    }
+
+    gesture = { index, x: event.clientX, y: event.clientY };
+  });
+
+  boardEl.addEventListener('pointerup', (event) => {
+    if (!gesture) return;
+    const start = gesture;
+    gesture = null;
+    if (busy || finished || !alive) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.hypot(dx, dy) >= SWIPE_DISTANCE) handleSwipe(start.index, dx, dy);
+    else handleTap(start.index);
+  });
+
+  boardEl.addEventListener('pointercancel', () => {
+    gesture = null;
   });
 
   app.querySelectorAll<HTMLElement>('.booster').forEach((button) => {

@@ -84,6 +84,7 @@ export class BoardView {
     const el = document.createElement('div');
     el.className = 'tile';
     el.dataset.color = String(tile.color);
+    el.dataset.special = tile.special;
 
     const gem = document.createElement('div');
     gem.className = 'gem';
@@ -135,6 +136,7 @@ export class BoardView {
       }
 
       el.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
+      el.dataset.special = tile.special;
       el.classList.toggle('chained', (this.chains[idx] ?? 0) > 0);
       this.byIndex[idx] = el;
       this.tiles.set(tile.id, el);

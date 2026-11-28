@@ -157,8 +157,8 @@ export function findMatches(board: Board, prefer: number[] = []): MatchGroup[] {
     for (const run of all) for (const idx of run.indices) indices.add(idx);
 
     let special: Special = 'none';
-    if (comp.h.length > 0 && comp.v.length > 0) special = 'bomb';
-    else if (longest.indices.length >= 5) special = 'rainbow';
+    if (longest.indices.length >= 5) special = 'rainbow';
+    else if (comp.h.length > 0 && comp.v.length > 0) special = 'bomb';
     else if (longest.indices.length === 4) special = longest.horizontal ? 'row' : 'col';
 
     let pivot = -1;
@@ -346,14 +346,17 @@ function gravity(board: Board, colors: number, rng: () => number, blocked: boole
   return { w, h, cells };
 }
 
-function cascade(state: SimState, initialClear: Set<number>): Step[] {
+function cascade(state: SimState, initialClear: Set<number>, prefer: number[] = []): Step[] {
   const steps: Step[] = [];
   let pending = initialClear;
   let combo = 0;
   let guard = 0;
+  let first = true;
 
   while (guard++ < 60) {
-    const groups = findMatches(state.board);
+    // На первом проходе спецкамень появляется под пальцем игрока, а не в центре ряда.
+    const groups = findMatches(state.board, first ? prefer : []);
+    first = false;
     if (groups.length === 0 && pending.size === 0) break;
 
     const clearSet = new Set<number>(pending);
@@ -468,14 +471,23 @@ export function resolveAfterSwap(state: SimState, a: number, b: number): SwapRes
     rainbowColor = tileA ? tileA.color : -1;
   }
 
+  const specialA = tileA?.special ?? 'none';
+  const specialB = tileB?.special ?? 'none';
+  const combineSpecials = specialA !== 'none' && specialB !== 'none';
+
   const groups = findMatches(state.board, [b, a]);
-  if (groups.length === 0 && rainbowIdx < 0) {
+  if (groups.length === 0 && rainbowIdx < 0 && !combineSpecials) {
     swapCells(state.board, a, b);
     return null;
   }
 
   const afterSwap = cloneBoard(state.board);
   const extra = new Set<number>();
+
+  if (combineSpecials && rainbowIdx < 0) {
+    extra.add(a);
+    extra.add(b);
+  }
 
   if (rainbowIdx >= 0) {
     const rainbowTile = state.board.cells[rainbowIdx];
@@ -492,7 +504,7 @@ export function resolveAfterSwap(state: SimState, a: number, b: number): SwapRes
     }
   }
 
-  const steps = cascade(state, extra);
+  const steps = cascade(state, extra, [b, a]);
   return { afterSwap, steps };
 }
 
