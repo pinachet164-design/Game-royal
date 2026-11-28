@@ -16,24 +16,15 @@ npm run dev
 ## Проверка типов и сборка
 
 ```bash
-npm run typecheck    # tsc --noEmit
-npm run build        # типы + сборка в dist/
-npm run build:pages  # сборка + копирование в корень репозитория
-npm run preview      # локальный просмотр собранной игры
+npm run typecheck   # tsc --noEmit
+npm run build       # типы + сборка в dist/
+npm run preview     # локальный просмотр собранной игры
 ```
+
+Исходники лежат в `src/` (точка входа — `src/index.html`), сборка — в `dist/`.
 
 ## Публикация
 
-GitHub Pages публикует корень ветки `main`, поэтому готовая сборка лежит прямо в нём:
-`index.html` + `assets/` (файлы без хеша — `app.js`, `index.css`).
-
-- `npm run build:pages` пересобирает `dist/` и копирует результат в корень;
-- workflow `.github/workflows/publish-pages.yml` делает то же на каждый пуш в `main`
-  и коммитит обновлённую сборку сам.
-
-Исходники (`src/`, `scripts/`) руками не трогаются сборкой — править нужно только их,
-а `index.html` и `assets/` в корне считаются сгенерированными.
-
-## Стек
-
-Vite + TypeScript, без фреймворков и внешних ассетов.
+Workflow `.github/workflows/deploy-pages.yml` на каждый пуш в `main` собирает проект
+и публикует `dist/` на GitHub Pages через `actions/deploy-pages`.
+Отдельная настройка репозитория не нужна.
