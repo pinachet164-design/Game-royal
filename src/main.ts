@@ -1,0 +1,663 @@
+import './style.css';
+import { BoardView } from './game/boardView';
+import {
+  applyObstacles,
+  hasMoves,
+  makeBoard,
+  resolveAfterSwap,
+  resolveHammer,
+  type SimState,
+  type Step,
+} from './game/engine';
+import { CHAPTERS, LEVEL_COUNT, chapterOf, getLevel, type Level } from './game/levels';
+import { gemSvg } from './ui/gems';
+import { Sfx } from './audio';
+import { dailyStatus, dateKey, loadSave, persist, resetSave } from './save';
+import { STORY, scenerySvg } from './story';
+
+const app = document.querySelector<HTMLDivElement>('#app')!;
+const save = loadSave();
+const sfx = new Sfx(save.sound);
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const COST = { hammer: 40, shuffle: 60, moves: 80 };
+const CHEST_WINS = 3;
+const DAILY_REWARDS = [50, 70, 90, 120, 150, 200, 300];
+
+function totalStars(): number {
+  return Object.values(save.stars).reduce((sum, value) => sum + value, 0);
+}
+
+function starsMarkup(count: number, size: 'sm' | 'lg' = 'sm'): string {
+  let out = '';
+  for (let i = 1; i <= 3; i++) {
+    out += `<span class="star ${i <= count ? 'on' : ''} ${size}">★</span>`;
+  }
+  return `<span class="stars">${out}</span>`;
+}
+
+function toast(message: string) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = message;
+  app.appendChild(el);
+  setTimeout(() => el.classList.add('out'), 1400);
+  setTimeout(() => el.remove(), 1900);
+}
+
+function openModal(markup: string, mount?: (root: HTMLElement, close: () => void) => void) {
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.innerHTML = `<div class="modal">${markup}</div>`;
+  app.appendChild(overlay);
+  const close = () => overlay.remove();
+  mount?.(overlay, close);
+  return { overlay, close };
+}
+
+function playScene(chapter: number, onDone: () => void) {
+  const scene = STORY[Math.max(0, Math.min(STORY.length - 1, chapter))];
+  let frame = 0;
+
+  const overlay = document.createElement('div');
+  overlay.className = 'scene-overlay';
+  app.appendChild(overlay);
+
+  const draw = () => {
+    const current = scene.frames[frame];
+    const last = frame === scene.frames.length - 1;
+    overlay.innerHTML = `
+      <div class="scene-art">${scenerySvg(chapter)}</div>
+      <div class="scene-body">
+        <div class="scene-kicker">Глава ${chapter + 1} · ${scene.title}</div>
+        <p class="scene-text"><b>${current.who}</b>${current.text}</p>
+        <div class="scene-foot">
+          <span class="scene-dots">${scene.frames
+            .map((_, i) => `<i class="${i === frame ? 'on' : ''}"></i>`)
+            .join('')}</span>
+          <button class="btn primary" id="scene-next">${last ? 'В путь!' : 'Далее'}</button>
+        </div>
+        <button class="link-btn" id="scene-skip">пропустить</button>
+      </div>`;
+
+    overlay.querySelector<HTMLElement>('#scene-next')?.addEventListener('click', () => {
+      sfx.click();
+      if (!last) {
+        frame += 1;
+        draw();
+      } else {
+        overlay.remove();
+        onDone();
+      }
+    });
+    overlay.querySelector<HTMLElement>('#scene-skip')?.addEventListener('click', () => {
+      sfx.click();
+      overlay.remove();
+      onDone();
+    });
+  };
+
+  draw();
+}
+
+function showMap() {
+  app.className = 'screen map-screen';
+  const daily = dailyStatus(save);
+  const chestReady = save.chests > 0;
+
+  const chaptersHtml = CHAPTERS.map((chapter, index) => {
+    const from = index * 20 + 1;
+    const to = Math.min(LEVEL_COUNT, from + 19);
+    const nodes: string[] = [];
+    for (let id = from; id <= to; id++) nodes.push(levelNode(id));
+    const storyUnlocked = save.unlocked > index * 20;
+    return `<section class="chapter">
+        <div class="chapter-head">
+          <h2><span class="chapter-icon">${chapter.icon}</span>${chapter.title}</h2>
+          ${
+            storyUnlocked
+              ? `<button class="story-btn" data-story="${index}" title="Сценка главы">📖</button>`
+              : ''
+          }
+        </div>
+        <div class="level-grid">${nodes.join('')}</div>
+      </section>`;
+  }).join('');
+
+  app.innerHTML = `
+    <div class="map">
+      <header class="map-header">
+        <div class="logo">Royal <span>Family</span><small>королевский матч-3</small></div>
+        <div class="meta">
+          <div class="chip"><span class="chip-icon">🪙</span><b id="coin-value">${save.coins}</b></div>
+          <div class="chip"><span class="chip-icon gold">★</span><b>${totalStars()}</b></div>
+          <button class="icon-btn" id="sound-toggle" aria-label="Звук">${save.sound ? '🔊' : '🔇'}</button>
+        </div>
+      </header>
+
+      <div class="royal-bar">
+        <button class="royal-card chest ${chestReady ? 'ready' : ''}" id="open-chest" ${chestReady ? '' : 'disabled'}>
+          <span class="royal-ico">${chestReady ? '🎁' : '📦'}</span>
+          <span class="royal-body">
+            <b>${chestReady ? `Сундуков: ${save.chests}` : 'Сундук за серию'}</b>
+            <span class="chest-track"><i style="width:${(save.chestProgress / CHEST_WINS) * 100}%"></i></span>
+            <small>${chestReady ? 'нажми, чтобы открыть' : `${save.chestProgress} / ${CHEST_WINS} побед`}</small>
+          </span>
+        </button>
+        <button class="royal-card daily ${daily.available ? 'ready' : ''}" id="daily-bonus">
+          <span class="royal-ico">${daily.available ? '✨' : '📅'}</span>
+          <span class="royal-body">
+            <b>${daily.available ? 'Ежедневный бонус' : 'Бонус завтра'}</b>
+            <small>${daily.available ? `день ${daily.day} · 🪙 +${DAILY_REWARDS[daily.day - 1]}` : 'заходи каждый день'}</small>
+          </span>
+        </button>
+      </div>
+
+      <div class="streak-bar">🔥 Серия побед: <b>${save.streak}</b> · рекорд <b>${save.bestStreak}</b></div>
+
+      <main class="map-body">${chaptersHtml}</main>
+
+      <footer class="map-footer">
+        <span>Королевство ждёт героя</span>
+        <button class="link-btn" id="reset">сбросить прогресс</button>
+      </footer>
+    </div>`;
+
+  const mapBody = app.querySelector<HTMLElement>('.map-body')!;
+  const current = app.querySelector<HTMLElement>('.level-node.current');
+  if (current) {
+    requestAnimationFrame(() => current.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior }));
+  }
+
+  mapBody.addEventListener('click', (event) => {
+    const target = event.target as HTMLElement;
+    const storyButton = target.closest<HTMLElement>('[data-story]');
+    if (storyButton) {
+      sfx.click();
+      playScene(Number(storyButton.dataset.story), () => {});
+      return;
+    }
+    const button = target.closest<HTMLElement>('[data-level]');
+    if (!button) return;
+    sfx.click();
+    showLevel(Number(button.dataset.level));
+  });
+
+  app.querySelector<HTMLElement>('#sound-toggle')?.addEventListener('click', () => {
+    save.sound = !save.sound;
+    sfx.enabled = save.sound;
+    persist(save);
+    showMap();
+  });
+
+  app.querySelector<HTMLElement>('#open-chest')?.addEventListener('click', openChest);
+  app.querySelector<HTMLElement>('#daily-bonus')?.addEventListener('click', claimDaily);
+
+  app.querySelector<HTMLElement>('#reset')?.addEventListener('click', () => {
+    if (!window.confirm('Сбросить весь прогресс, серию и монеты?')) return;
+    const fresh = resetSave();
+    Object.assign(save, fresh);
+    showMap();
+  });
+
+}
+
+function levelNode(id: number): string {
+  const unlocked = id <= save.unlocked;
+  const stars = save.stars[id] ?? 0;
+  const isCurrent = id === save.unlocked;
+  return `<button
+      class="level-node ${unlocked ? 'open' : 'locked'} ${stars > 0 ? 'done' : ''} ${isCurrent ? 'current' : ''}"
+      data-level="${id}"
+      ${unlocked ? '' : 'disabled'}>
+      <span class="node-face">${unlocked ? `<span class="node-num">${id}</span>` : '<span class="node-lock">🔒</span>'}</span>
+      ${unlocked ? starsMarkup(stars) : ''}
+    </button>`;
+}
+
+function openChest() {
+  if (save.chests <= 0) return;
+  const reward = 110 + 20 * Math.min(save.bestStreak, 5);
+  save.chests -= 1;
+  save.coins += reward;
+  persist(save);
+  sfx.win();
+  openModal(
+    `<div class="chest-big">🎁</div>
+     <h2>Сундук открыт!</h2>
+     <p class="muted">Королевская казна пополнилась — серия побед ${save.bestStreak} 🔥</p>
+     <div class="reward">🪙 +${reward}</div>
+     <button class="btn primary" data-act="ok">Отлично</button>`,
+    (root) => {
+      root.querySelector<HTMLElement>('[data-act="ok"]')?.addEventListener('click', showMap);
+    },
+  );
+}
+
+function claimDaily() {
+  const daily = dailyStatus(save);
+  if (!daily.available) {
+    toast('Бонус уже получен — приходи завтра');
+    return;
+  }
+  const reward = DAILY_REWARDS[daily.day - 1];
+  const chestBonus = daily.day === 7;
+  save.coins += reward;
+  if (chestBonus) save.chests += 1;
+  save.daily = { last: dateKey(), day: daily.day };
+  persist(save);
+  sfx.win();
+  for (let i = 0; i < 3; i++) setTimeout(() => sfx.star(i), 200 + i * 130);
+
+  const strip = DAILY_REWARDS.map((value, i) => {
+    const day = i + 1;
+    const cls = day < daily.day ? 'past' : day === daily.day ? 'today' : '';
+    return `<div class="day ${cls}"><b>${day}</b><span>🪙${value}</span></div>`;
+  }).join('');
+
+  openModal(
+    `<h2>Ежедневный бонус</h2>
+     <p class="muted">День ${daily.day} из 7 · серия визитов</p>
+     <div class="day-strip">${strip}</div>
+     <div class="reward">🪙 +${reward}${chestBonus ? ' · 🎁 +1 сундук' : ''}</div>
+     <button class="btn primary" data-act="ok">Забрать</button>`,
+    (root) => {
+      root.querySelector<HTMLElement>('[data-act="ok"]')?.addEventListener('click', showMap);
+    },
+  );
+}
+
+function goalChip(kind: string, icon: string, left: number): string {
+  return `<div class="goal ${left === 0 ? 'done' : ''}">
+      <span class="goal-ico ${kind}">${icon}</span>
+      <span class="goal-num">${left}</span>
+    </div>`;
+}
+
+function goalMarkup(level: Level, state: SimState): string {
+  return level.objectives
+    .map((objective) => {
+      if (objective.kind === 'jelly') {
+        return goalChip('jelly', '✦', state.jelly.filter((value) => value > 0).length);
+      }
+      if (objective.kind === 'box') {
+        return goalChip('box', '📦', state.boxes.filter((value) => value > 0).length);
+      }
+      if (objective.kind === 'chain') {
+        return goalChip('chain', '⛓', state.chains.filter((value) => value > 0).length);
+      }
+      const left = Math.max(0, objective.count - (state.collected[objective.color] ?? 0));
+      return `<div class="goal ${left === 0 ? 'done' : ''}">
+          <span class="goal-ico">${gemSvg(objective.color)}</span>
+          <span class="goal-num">${left}</span>
+        </div>`;
+    })
+    .join('');
+}
+
+function objectivesDone(level: Level, state: SimState): boolean {
+  return level.objectives.every((objective) => {
+    if (objective.kind === 'jelly') return state.jelly.every((value) => value === 0);
+    if (objective.kind === 'box') return state.boxes.every((value) => value === 0);
+    if (objective.kind === 'chain') return state.chains.every((value) => value === 0);
+    return (state.collected[objective.color] ?? 0) >= objective.count;
+  });
+}
+
+function adjacent(a: number, b: number, w: number): boolean {
+  const ax = a % w;
+  const ay = Math.floor(a / w);
+  const bx = b % w;
+  const by = Math.floor(b / w);
+  return Math.abs(ax - bx) + Math.abs(ay - by) === 1;
+}
+
+function showLevel(id: number) {
+  const chapter = chapterOf(id);
+  if (!save.seenScenes.includes(chapter)) {
+    save.seenScenes.push(chapter);
+    persist(save);
+    playScene(chapter, () => buildLevel(id));
+    return;
+  }
+  buildLevel(id);
+}
+
+function buildLevel(id: number) {
+  const level = getLevel(id);
+  const size = 8;
+  const state: SimState = {
+    board: applyObstacles(makeBoard(size, size, level.colors, Math.random), level.boxes, level.colors, Math.random),
+    jelly: level.jelly.slice(),
+    chains: level.chains.slice(),
+    boxes: level.boxes.slice(),
+    collected: new Array<number>(6).fill(0),
+    score: 0,
+    colors: level.colors,
+    rng: Math.random,
+  };
+  const displayJelly = level.jelly.slice();
+
+  let moves = level.moves;
+  let score = 0;
+  let busy = false;
+  let finished = false;
+  let alive = true;
+  let hammerMode = false;
+  let selected = -1;
+
+  app.className = 'screen level-screen';
+  app.innerHTML = `
+    <div class="level-hud">
+      <button class="icon-btn" id="back" aria-label="К карте">‹</button>
+      <div class="hud-center">
+        <div class="level-title">Уровень ${id}</div>
+        <div class="goals" id="goals"></div>
+      </div>
+      <div class="moves-badge" id="moves-badge"><b id="moves">${moves}</b><span>ходов</span></div>
+    </div>
+    <div class="board-area"><div class="board" id="board"></div></div>
+    <div class="level-foot">
+      <div class="score-pill">Очки <b id="score">0</b></div>
+      <div class="boosters">
+        <button class="booster" data-booster="hammer" title="Молот: убрать плитку, ящик или цепь"><span class="booster-icon">🔨</span><span class="booster-cost">${COST.hammer}</span></button>
+        <button class="booster" data-booster="shuffle" title="Перемешать доску"><span class="booster-icon">🔀</span><span class="booster-cost">${COST.shuffle}</span></button>
+        <button class="booster" data-booster="moves" title="Добавить 5 ходов"><span class="booster-icon">+5</span><span class="booster-cost">${COST.moves}</span></button>
+      </div>
+      <div class="coin-pill">🪙 <b id="coins">${save.coins}</b></div>
+    </div>`;
+
+  const boardEl = app.querySelector<HTMLElement>('#board')!;
+  const goalsEl = app.querySelector<HTMLElement>('#goals')!;
+  const movesEl = app.querySelector<HTMLElement>('#moves')!;
+  const movesBadge = app.querySelector<HTMLElement>('#moves-badge')!;
+  const scoreEl = app.querySelector<HTMLElement>('#score')!;
+  const coinsEl = app.querySelector<HTMLElement>('#coins')!;
+  const view = new BoardView(boardEl, size, size);
+  view.setJelly(displayJelly);
+  view.render(state.board);
+  view.setObstacles(state.chains, state.boxes);
+
+  function refreshHud() {
+    movesEl.textContent = String(moves);
+    scoreEl.textContent = String(score);
+    coinsEl.textContent = String(save.coins);
+    goalsEl.innerHTML = goalMarkup(level, state);
+    movesBadge.classList.toggle('low', moves <= 3);
+  }
+  refreshHud();
+
+  async function playSteps(steps: Step[]) {
+    for (const step of steps) {
+      if (!alive) return;
+      if (step.kind === 'clear') {
+        view.flashClear(step.cleared);
+        sfx.match(step.combo);
+        if (step.jellyHits.length > 0) {
+          for (const idx of step.jellyHits) {
+            displayJelly[idx] = Math.max(0, displayJelly[idx] - 1);
+          }
+          sfx.crack();
+        }
+        if (step.boxesHit.length > 0 || step.chainsHit.length > 0) {
+          view.hitObstacles(step.chainsHit, step.boxesHit);
+          sfx.crack();
+        }
+        score += step.scoreGain;
+        refreshHud();
+        await sleep(200);
+        if (!alive) return;
+        view.render(step.board);
+        view.setJelly(displayJelly);
+        view.setObstacles(step.chains, step.boxes);
+        await sleep(70);
+      } else {
+        view.render(step.board);
+        await sleep(190);
+      }
+    }
+  }
+
+  function finishCheck() {
+    if (finished || !alive) return;
+    if (objectivesDone(level, state)) {
+      finished = true;
+      void runWin();
+      return;
+    }
+    if (moves <= 0) {
+      finished = true;
+      void runLose();
+      return;
+    }
+    if (!hasMoves(state.board, state.chains, state.boxes)) void autoShuffle();
+  }
+
+  function freshBoard() {
+    const board = makeBoard(size, size, level.colors, Math.random);
+    return applyObstacles(board, state.boxes, level.colors, Math.random);
+  }
+
+  async function autoShuffle() {
+    toast('Ходов нет — перемешиваем!');
+    state.board = freshBoard();
+    view.render(state.board);
+    view.setObstacles(state.chains, state.boxes);
+    await sleep(320);
+  }
+
+  async function doSwap(a: number, b: number) {
+    busy = true;
+    const result = resolveAfterSwap(state, a, b);
+    if (!result) {
+      view.render(state.board);
+      view.shake([a, b]);
+      sfx.bad();
+      busy = false;
+      return;
+    }
+    view.render(result.afterSwap);
+    sfx.swap();
+    await sleep(190);
+    moves -= 1;
+    refreshHud();
+    await playSteps(result.steps);
+    if (!alive) return;
+    busy = false;
+    finishCheck();
+  }
+
+  async function useHammer(index: number) {
+    busy = true;
+    const steps = resolveHammer(state, index);
+    await playSteps(steps);
+    if (!alive) return;
+    busy = false;
+    finishCheck();
+  }
+
+  async function doShuffle() {
+    busy = true;
+    state.board = freshBoard();
+    view.render(state.board);
+    view.setObstacles(state.chains, state.boxes);
+    await sleep(320);
+    if (!alive) return;
+    busy = false;
+    finishCheck();
+  }
+
+  async function runWin() {
+    const stars = score >= level.starScores[2] ? 3 : score >= level.starScores[1] ? 2 : 1;
+    const reward = 30 + stars * 20;
+
+    save.coins += reward;
+    save.stars[id] = Math.max(save.stars[id] ?? 0, stars);
+    save.unlocked = Math.min(LEVEL_COUNT, Math.max(save.unlocked, id + 1));
+    save.streak += 1;
+    save.bestStreak = Math.max(save.bestStreak, save.streak);
+    save.chestProgress += 1;
+    let chestEarned = false;
+    if (save.chestProgress >= CHEST_WINS) {
+      save.chestProgress = 0;
+      save.chests += 1;
+      chestEarned = true;
+    }
+    persist(save);
+
+    sfx.win();
+    for (let i = 0; i < stars; i++) setTimeout(() => sfx.star(i), 380 + i * 160);
+    await sleep(340);
+    if (!alive) return;
+
+    const streakLine =
+      save.streak > 1 ? `<p class="streak-line">🔥 Серия побед: ${save.streak}</p>` : '';
+    const chestLine = chestEarned
+      ? `<p class="chest-line">🎁 Сундук за серию! Забери его на карте</p>`
+      : `<p class="muted small">Сундук: ${save.chestProgress} / ${CHEST_WINS} побед</p>`;
+
+    openModal(
+      `<div class="modal-stars">${starsMarkup(stars, 'lg')}</div>
+       <h2>Победа!</h2>
+       <p class="muted">Уровень ${id} пройден · очки <b>${score}</b></p>
+       ${streakLine}
+       <div class="reward">🪙 +${reward}</div>
+       ${chestLine}
+       <button class="btn primary" data-act="next">${id < LEVEL_COUNT ? 'Следующий уровень' : 'К карте'}</button>
+       <button class="btn ghost" data-act="map">К карте</button>`,
+      (root) => {
+        root.querySelector('[data-act="next"]')?.addEventListener('click', () => {
+          if (id < LEVEL_COUNT) showLevel(id + 1);
+          else showMap();
+        });
+        root.querySelector('[data-act="map"]')?.addEventListener('click', () => showMap());
+      },
+    );
+  }
+
+  async function runLose() {
+    save.streak = 0;
+    persist(save);
+    sfx.lose();
+    openModal(
+      `<h2>Ходы закончились</h2>
+       <p class="muted">Цели почти достигнуты — попробуй ещё раз. Серия побед обнулилась.</p>
+       <button class="btn gold" data-act="moves">+5 ходов · ${COST.moves} 🪙</button>
+       <button class="btn primary" data-act="retry">Ещё раз</button>
+       <button class="btn ghost" data-act="map">К карте</button>`,
+      (root, close) => {
+        root.querySelector('[data-act="moves"]')?.addEventListener('click', () => {
+          if (save.coins < COST.moves) {
+            toast('Не хватает монет');
+            return;
+          }
+          save.coins -= COST.moves;
+          persist(save);
+          moves += 5;
+          finished = false;
+          refreshHud();
+          close();
+        });
+        root.querySelector('[data-act="retry"]')?.addEventListener('click', () => showLevel(id));
+        root.querySelector('[data-act="map"]')?.addEventListener('click', () => showMap());
+      },
+    );
+  }
+
+  boardEl.addEventListener('pointerdown', (event) => {
+    if (busy || finished || !alive) return;
+    const index = view.indexFromEvent(event);
+    if (index < 0) return;
+
+    if (hammerMode) {
+      hammerMode = false;
+      boardEl.classList.remove('hammer');
+      if (save.coins < COST.hammer) {
+        toast('Не хватает монет');
+        return;
+      }
+      save.coins -= COST.hammer;
+      persist(save);
+      refreshHud();
+      sfx.crack();
+      void useHammer(index);
+      return;
+    }
+
+    if (selected === index) {
+      selected = -1;
+      view.select(-1);
+      return;
+    }
+    if (selected < 0) {
+      selected = index;
+      view.select(index);
+      sfx.click();
+      return;
+    }
+    if (adjacent(selected, index, size)) {
+      if (state.chains[selected] > 0 || state.chains[index] > 0) {
+        toast('Цепь держит камень — разбей её совпадением');
+        sfx.bad();
+        return;
+      }
+      const from = selected;
+      selected = -1;
+      view.select(-1);
+      void doSwap(from, index);
+    } else {
+      selected = index;
+      view.select(index);
+      sfx.click();
+    }
+  });
+
+  app.querySelectorAll<HTMLElement>('.booster').forEach((button) => {
+    button.addEventListener('click', () => {
+      if (busy || finished || !alive) return;
+      const kind = button.dataset.booster;
+      if (kind === 'hammer') {
+        if (save.coins < COST.hammer) {
+          toast('Не хватает монет');
+          return;
+        }
+        hammerMode = true;
+        boardEl.classList.add('hammer');
+        toast('Ударь по плитке, ящику или цепи');
+      } else if (kind === 'shuffle') {
+        if (save.coins < COST.shuffle) {
+          toast('Не хватает монет');
+          return;
+        }
+        save.coins -= COST.shuffle;
+        persist(save);
+        refreshHud();
+        void doShuffle();
+      } else {
+        if (save.coins < COST.moves) {
+          toast('Не хватает монет');
+          return;
+        }
+        save.coins -= COST.moves;
+        persist(save);
+        moves += 5;
+        refreshHud();
+        sfx.star(0);
+        toast('+5 ходов');
+      }
+    });
+  });
+
+  app.querySelector<HTMLElement>('#back')?.addEventListener('click', () => {
+    alive = false;
+    showMap();
+  });
+}
+
+showMap();
+if (!save.seenScenes.includes(0)) {
+  save.seenScenes.push(0);
+  persist(save);
+  playScene(0, () => {});
+}
