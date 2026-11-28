@@ -6,6 +6,8 @@ const extraHosts = (process.env.PREVIEW_ALLOWED_HOSTS ?? '')
   .filter(Boolean);
 
 export default defineConfig({
+  // относительные пути к ассетам: сборка работает и в корне, и в подпапке GitHub Pages
+  base: './',
   server: {
     host: '0.0.0.0',
     port: 3000,
