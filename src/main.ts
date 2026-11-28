@@ -128,7 +128,7 @@ function showMap() {
   app.innerHTML = `
     <div class="map">
       <header class="map-header">
-        <div class="logo">Royal <span>Family</span><small>королевский матч-3</small></div>
+        <div class="logo">Royal <span>Family</span><small>королевский матч</small></div>
         <div class="meta">
           <div class="chip"><span class="chip-icon">🪙</span><b id="coin-value">${save.coins}</b></div>
           <div class="chip"><span class="chip-icon gold">★</span><b>${totalStars()}</b></div>
