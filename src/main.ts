@@ -15,6 +15,7 @@ import { Sfx } from './audio';
 import { dailyStatus, dateKey, loadSave, persist, resetSave } from './save';
 import { STORY, scenerySvg } from './story';
 import { HALLS, hallById, hallRewardLine, type Hall } from './halls';
+import type { Cell } from './game/types';
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const save = loadSave();
@@ -25,6 +26,33 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const COST = { hammer: 40, shuffle: 60, moves: 80 };
 const CHEST_WINS = 3;
 const DAILY_REWARDS = [50, 70, 90, 120, 150, 200, 300];
+
+/** Монет за победу с указанным числом звёзд. */
+function coinsForStars(stars: number): number {
+  return 30 + stars * 20;
+}
+
+/** Сколько звёзд даёт набранный счёт (0–3). */
+function starLevel(level: Level, score: number): number {
+  let stars = 0;
+  for (const threshold of level.starScores) if (score >= threshold) stars += 1;
+  return stars;
+}
+
+function formatScore(value: number): string {
+  return Math.round(value).toLocaleString('ru-RU');
+}
+
+interface LevelSnapshot {
+  cells: Cell[];
+  jelly: number[];
+  chains: number[];
+  boxes: number[];
+  collected: number[];
+  displayJelly: number[];
+  score: number;
+  moves: number;
+}
 
 function totalStars(): number {
   return Object.values(save.stars).reduce((sum, value) => sum + value, 0);
@@ -415,15 +443,71 @@ function adjacent(a: number, b: number, w: number): boolean {
   return Math.abs(ax - bx) + Math.abs(ay - by) === 1;
 }
 
+function levelGoalChips(level: Level): string {
+  return level.objectives
+    .map((objective) => {
+      if (objective.kind === 'jelly') {
+        const cells = level.jelly.filter((value) => value > 0).length;
+        return `<span class="goal"><span class="goal-ico jelly">✦</span>лёд ×${cells}</span>`;
+      }
+      if (objective.kind === 'box') {
+        const cells = level.boxes.filter((value) => value > 0).length;
+        return `<span class="goal"><span class="goal-ico box">📦</span>ящики ×${cells}</span>`;
+      }
+      if (objective.kind === 'chain') {
+        const cells = level.chains.filter((value) => value > 0).length;
+        return `<span class="goal"><span class="goal-ico chain">⛓</span>цепи ×${cells}</span>`;
+      }
+      return `<span class="goal"><span class="goal-ico">${gemSvg(objective.color)}</span>${objective.count}</span>`;
+    })
+    .join('');
+}
+
+/** Карточка перед стартом: цели, ходы, пороги звёзд и награда за них. */
+function levelIntro(id: number, onStart: () => void) {
+  const level = getLevel(id);
+  const starCards = level.starScores
+    .map(
+      (threshold, index) => `<div class="star-goal">
+        <span class="star on sm">★</span>
+        <b>${formatScore(threshold)}</b>
+        <small>🪙 ${coinsForStars(index + 1)}</small>
+      </div>`,
+    )
+    .join('');
+
+  openModal(
+    `<div class="intro-kicker">Глава ${level.chapter + 1} · ${CHAPTERS[level.chapter].title}</div>
+     <h2>Уровень ${id}</h2>
+     <div class="intro-goals">${levelGoalChips(level)}</div>
+     <div class="star-goals">${starCards}</div>
+     <p class="muted">Ходов: <b>${level.moves}</b> · звёзды даются за очки</p>
+     <button class="btn primary" data-act="start">В бой</button>
+     <button class="btn ghost" data-act="map">К карте</button>`,
+    (root, close) => {
+      root.querySelector('[data-act="start"]')?.addEventListener('click', () => {
+        sfx.click();
+        close();
+        onStart();
+      });
+      root.querySelector('[data-act="map"]')?.addEventListener('click', () => {
+        sfx.click();
+        close();
+        showMap();
+      });
+    },
+  );
+}
+
 function showLevel(id: number) {
   const chapter = chapterOf(id);
   if (!save.seenScenes.includes(chapter)) {
     save.seenScenes.push(chapter);
     persist(save);
-    playScene(chapter, () => buildLevel(id));
+    playScene(chapter, () => levelIntro(id, () => buildLevel(id)));
     return;
   }
-  buildLevel(id);
+  levelIntro(id, () => buildLevel(id));
 }
 
 function buildLevel(id: number) {
@@ -448,6 +532,7 @@ function buildLevel(id: number) {
   let alive = true;
   let hammerMode = false;
   let selected = -1;
+  let undoSnapshot: LevelSnapshot | null = null;
 
   app.className = 'screen level-screen';
   app.innerHTML = `
@@ -456,6 +541,11 @@ function buildLevel(id: number) {
       <div class="hud-center">
         <div class="level-title">Уровень ${id}</div>
         <div class="goals" id="goals"></div>
+        <div class="star-meter" id="star-meter" title="1★ ${formatScore(level.starScores[0])} · 2★ ${formatScore(level.starScores[1])} · 3★ ${formatScore(level.starScores[2])}">
+          <span class="sm-stars" aria-hidden="true"><i class="sm-star">★</i><i class="sm-star">★</i><i class="sm-star">★</i></span>
+          <span class="sm-track"><i id="sm-fill"></i></span>
+          <span class="sm-label" id="sm-label"></span>
+        </div>
       </div>
       <div class="moves-badge" id="moves-badge"><b id="moves">${moves}</b><span>ходов</span></div>
     </div>
@@ -463,6 +553,7 @@ function buildLevel(id: number) {
     <div class="level-foot">
       <div class="score-pill">Очки <b id="score">0</b></div>
       <div class="boosters">
+        <button class="booster undo" id="undo" title="Отменить последний ход" aria-label="Отменить ход" disabled>↩</button>
         <button class="booster" data-booster="hammer" title="Молот: убрать плитку, ящик или цепь"><span class="booster-icon">🔨</span><span class="booster-cost">${COST.hammer}</span></button>
         <button class="booster" data-booster="shuffle" title="Перемешать доску"><span class="booster-icon">🔀</span><span class="booster-cost">${COST.shuffle}</span></button>
         <button class="booster" data-booster="moves" title="Добавить 5 ходов"><span class="booster-icon">+5</span><span class="booster-cost">${COST.moves}</span></button>
@@ -476,10 +567,29 @@ function buildLevel(id: number) {
   const movesBadge = app.querySelector<HTMLElement>('#moves-badge')!;
   const scoreEl = app.querySelector<HTMLElement>('#score')!;
   const coinsEl = app.querySelector<HTMLElement>('#coins')!;
+  const undoBtn = app.querySelector<HTMLButtonElement>('#undo')!;
+  const smStars = [...app.querySelectorAll<HTMLElement>('.sm-star')];
+  const smFill = app.querySelector<HTMLElement>('#sm-fill')!;
+  const smLabel = app.querySelector<HTMLElement>('#sm-label')!;
   const view = new BoardView(boardEl, size, size);
   view.setJelly(displayJelly);
   view.render(state.board);
   view.setObstacles(state.chains, state.boxes);
+
+  function syncUndo() {
+    undoBtn.disabled = !undoSnapshot || busy || finished;
+  }
+
+  function updateStarMeter() {
+    const reached = starLevel(level, score);
+    smStars.forEach((star, index) => star.classList.toggle('on', index < reached));
+    const from = reached === 0 ? 0 : level.starScores[reached - 1];
+    const to = reached >= 3 ? from : level.starScores[reached];
+    const ratio =
+      reached >= 3 ? 1 : Math.max(0, Math.min(1, (score - from) / Math.max(1, to - from)));
+    smFill.style.width = `${Math.round(ratio * 100)}%`;
+    smLabel.textContent = reached >= 3 ? 'максимум' : `ещё ${formatScore(to - score)}`;
+  }
 
   function refreshHud() {
     movesEl.textContent = String(moves);
@@ -487,8 +597,53 @@ function buildLevel(id: number) {
     coinsEl.textContent = String(save.coins);
     goalsEl.innerHTML = goalMarkup(level, state);
     movesBadge.classList.toggle('low', moves <= 3);
+    updateStarMeter();
+    syncUndo();
   }
   refreshHud();
+
+  function takeSnapshot(): LevelSnapshot {
+    return {
+      cells: state.board.cells.map((tile) => (tile ? { ...tile } : null)),
+      jelly: state.jelly.slice(),
+      chains: state.chains.slice(),
+      boxes: state.boxes.slice(),
+      collected: state.collected.slice(),
+      displayJelly: displayJelly.slice(),
+      score,
+      moves,
+    };
+  }
+
+  function applySnapshot(snapshot: LevelSnapshot) {
+    state.board = {
+      w: size,
+      h: size,
+      cells: snapshot.cells.map((tile) => (tile ? { ...tile } : null)),
+    };
+    state.jelly = snapshot.jelly.slice();
+    state.chains = snapshot.chains.slice();
+    state.boxes = snapshot.boxes.slice();
+    state.collected = snapshot.collected.slice();
+    displayJelly.splice(0, displayJelly.length, ...snapshot.displayJelly);
+    score = snapshot.score;
+    moves = snapshot.moves;
+    selected = -1;
+    view.render(state.board);
+    view.setJelly(displayJelly);
+    view.setObstacles(state.chains, state.boxes);
+    view.select(-1);
+    refreshHud();
+  }
+
+  undoBtn.addEventListener('click', () => {
+    if (busy || finished || !alive || !undoSnapshot) return;
+    const snapshot = undoSnapshot;
+    undoSnapshot = null;
+    sfx.click();
+    applySnapshot(snapshot);
+    toast('Ход отменён');
+  });
 
   function boardPop(text: string, variant = '') {
     const area = app.querySelector<HTMLElement>('.board-area');
@@ -571,6 +726,7 @@ function buildLevel(id: number) {
 
   async function doSwap(a: number, b: number) {
     busy = true;
+    const before = takeSnapshot();
     const result = resolveAfterSwap(state, a, b);
     if (!result) {
       view.render(state.board);
@@ -586,12 +742,15 @@ function buildLevel(id: number) {
     refreshHud();
     await playSteps(result.steps);
     if (!alive) return;
+    undoSnapshot = before;
     busy = false;
+    refreshHud();
     finishCheck();
   }
 
   async function useHammer(index: number) {
     busy = true;
+    undoSnapshot = null;
     const steps = resolveHammer(state, index);
     await playSteps(steps);
     if (!alive) return;
@@ -601,6 +760,7 @@ function buildLevel(id: number) {
 
   async function doShuffle() {
     busy = true;
+    undoSnapshot = null;
     state.board = freshBoard();
     view.render(state.board);
     view.setObstacles(state.chains, state.boxes);
@@ -611,8 +771,8 @@ function buildLevel(id: number) {
   }
 
   async function runWin() {
-    const stars = score >= level.starScores[2] ? 3 : score >= level.starScores[1] ? 2 : 1;
-    const reward = 30 + stars * 20;
+    const stars = Math.max(1, starLevel(level, score));
+    const reward = coinsForStars(stars);
 
     save.coins += reward;
     save.stars[id] = Math.max(save.stars[id] ?? 0, stars);
@@ -677,11 +837,12 @@ function buildLevel(id: number) {
           save.coins -= COST.moves;
           persist(save);
           moves += 5;
+          if (undoSnapshot) undoSnapshot.moves += 5;
           finished = false;
           refreshHud();
           close();
         });
-        root.querySelector('[data-act="retry"]')?.addEventListener('click', () => showLevel(id));
+        root.querySelector('[data-act="retry"]')?.addEventListener('click', () => buildLevel(id));
         root.querySelector('[data-act="map"]')?.addEventListener('click', () => showMap());
       },
     );
@@ -780,6 +941,7 @@ function buildLevel(id: number) {
     button.addEventListener('click', () => {
       if (busy || finished || !alive) return;
       const kind = button.dataset.booster;
+      if (!kind) return;
       if (kind === 'hammer') {
         if (save.coins < COST.hammer) {
           toast('Не хватает монет');
@@ -805,6 +967,7 @@ function buildLevel(id: number) {
         save.coins -= COST.moves;
         persist(save);
         moves += 5;
+        if (undoSnapshot) undoSnapshot.moves += 5;
         refreshHud();
         sfx.star(0);
         toast('+5 ходов');

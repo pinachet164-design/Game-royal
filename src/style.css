@@ -1522,3 +1522,115 @@ body.hall-theme-6 {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* ---------- Level intro & star progress ---------- */
+
+.intro-kicker {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.intro-goals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.star-goals {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.star-goal {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: 14px;
+  background: rgba(20, 9, 42, 0.55);
+  border: 1px solid rgba(243, 212, 137, 0.18);
+}
+
+.star-goal .star {
+  font-size: 17px;
+}
+
+.star-goal b {
+  font-size: 14px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.star-goal small {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.star-meter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 210px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.sm-stars {
+  display: inline-flex;
+  gap: 1px;
+  flex: 0 0 auto;
+}
+
+.sm-star {
+  font-size: 12px;
+  font-style: normal;
+  color: rgba(243, 212, 137, 0.28);
+  transition: color 0.2s ease, transform 0.2s ease;
+}
+
+.sm-star.on {
+  color: #ffd76a;
+  text-shadow: 0 0 8px rgba(255, 200, 90, 0.8);
+}
+
+.sm-track {
+  flex: 1;
+  min-width: 30px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.sm-track i {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffb347, #ffe27a);
+  transition: width 0.25s ease;
+}
+
+.sm-label {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.booster.undo {
+  background: linear-gradient(180deg, rgba(64, 44, 108, 0.95), rgba(30, 18, 58, 0.95));
+  border-color: rgba(200, 180, 240, 0.35);
+  font-size: 19px;
+}
+
+.booster.undo:disabled {
+  opacity: 0.35;
+  cursor: default;
+  box-shadow: none;
+}
