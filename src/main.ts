@@ -619,7 +619,7 @@ function buildLevel(id: number) {
     }
     selected = -1;
     view.select(-1);
-    view.hint([hint.a, hint.b]);
+    view.hint([hint.a, hint.b], hint.score > 0 ? `≈ +${formatScore(hint.score)} очков` : '');
     sfx.click();
     return true;
   }
@@ -929,7 +929,6 @@ function buildLevel(id: number) {
     if (busy || finished || !alive) return;
     const index = view.indexFromEvent(event);
     if (index < 0) return;
-    view.clearHint();
 
     if (hammerMode) {
       hammerMode = false;

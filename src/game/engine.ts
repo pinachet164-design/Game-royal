@@ -534,6 +534,8 @@ export function applyObstacles(board: Board, boxes: number[], colors: number, rn
 export interface Hint {
   a: number;
   b: number;
+  /** Прогноз очков за этот ход: среднее по прогонам каскада. */
+  score: number;
 }
 
 /** Цель уровня, под которую подбирается подсказка. */
@@ -566,6 +568,8 @@ const GOAL_DONE = 250;
 const CASCADE_CANDIDATES = 10;
 /** Сколько вариантов заполнения пробуется на каждый ход. */
 const CASCADE_SAMPLES = 5;
+/** Сколько прогонов нужно для прогноза очков у выбранного хода. */
+const FORECAST_SAMPLES = 24;
 
 /**
  * Одинаковый поток новых камней для всех вариантов: иначе сравнение каскадов
@@ -670,7 +674,8 @@ function cascadeValue(
   colors: number,
   a: number,
   b: number,
-): number | null {
+  samples = CASCADE_SAMPLES,
+): { value: number; score: number } | null {
   const before: GoalState = {
     jelly: jelly.slice(),
     chains: chains.slice(),
@@ -679,8 +684,8 @@ function cascadeValue(
   };
 
   let total = 0;
-  let samples = 0;
-  for (let sample = 0; sample < CASCADE_SAMPLES; sample++) {
+  const scores: number[] = [];
+  for (let sample = 0; sample < samples; sample++) {
     const sim: SimState = {
       board: cloneBoard(board),
       jelly: before.jelly.slice(),
@@ -700,10 +705,15 @@ function cascadeValue(
       if (tile && tile.special !== 'none') value += SPECIAL_LEFT[tile.special];
     }
     total += value;
-    samples += 1;
+    scores.push(sim.score);
   }
 
-  return samples > 0 ? total / samples : null;
+  if (scores.length === 0) return null;
+  // Медиана, а не среднее: каскады имеют тяжёлый хвост, и среднее обманывает
+  // ожидания игрока редкими гигантскими выпадениями.
+  const sorted = [...scores].sort((left, right) => left - right);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  return { value: total / scores.length, score: median };
 }
 
 /** Самый выгодный доступный ход: обмен соседних камней или удар радугой. */
@@ -787,7 +797,7 @@ export function findHint(
   const limit = Math.min(CASCADE_CANDIDATES, candidates.length);
   for (let i = 0; i < limit; i++) {
     const candidate = candidates[i];
-    const value = cascadeValue(
+    const result = cascadeValue(
       board,
       chains,
       boxes,
@@ -798,15 +808,31 @@ export function findHint(
       candidate.a,
       candidate.b,
     );
-    if (value === null) continue;
-    if (value > bestValue) {
-      bestValue = value;
-      best = { a: candidate.a, b: candidate.b };
+    if (result === null) continue;
+    if (result.value > bestValue) {
+      bestValue = result.value;
+      best = { a: candidate.a, b: candidate.b, score: Math.round(result.score) };
     }
   }
 
-  if (best) return best;
-  return lonelyRainbow >= 0 ? { a: lonelyRainbow, b: lonelyRainbow } : null;
+  if (best) {
+    // Очки для подписи считаем точнее, чем нужно для ранжирования ходов.
+    const forecast = cascadeValue(
+      board,
+      chains,
+      boxes,
+      jelly,
+      collected,
+      goals,
+      colors,
+      best.a,
+      best.b,
+      FORECAST_SAMPLES,
+    );
+    if (forecast) best.score = Math.round(forecast.score);
+    return best;
+  }
+  return lonelyRainbow >= 0 ? { a: lonelyRainbow, b: lonelyRainbow, score: 0 } : null;
 }
 
 export function hasMoves(board: Board, chains: number[], boxes: number[]): boolean {

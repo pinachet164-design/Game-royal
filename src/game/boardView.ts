@@ -13,7 +13,6 @@ export class BoardView {
   private selectedIndex = -1;
   private chains: number[] = [];
   private boxes: number[] = [];
-  private hintToken = 0;
 
   constructor(root: HTMLElement, w: number, h: number) {
     this.root = root;
@@ -167,23 +166,53 @@ export class BoardView {
     }
   }
 
-  /** Подсветить камни возможного хода и погасить через пару секунд. */
-  hint(indices: number[]) {
+  /**
+   * Подсветить камни хода и держать подсветку до следующего действия игрока:
+   * она не гаснет по таймеру и не сбрасывается от касания по доске.
+   */
+  hint(indices: number[], forecast = '') {
     this.clearHint();
     if (indices.length === 0) return;
     for (const idx of indices) {
       if (idx >= 0) this.byIndex[idx]?.classList.add('hint');
     }
-    const token = this.hintToken;
-    setTimeout(() => {
-      if (token !== this.hintToken) return;
-      this.tileLayer.querySelectorAll('.hint').forEach((el) => el.classList.remove('hint'));
-    }, 1900);
+    if (forecast) this.showForecast(indices, forecast);
+  }
+
+  /** Подпись с прогнозом очков над подсвеченным ходом. */
+  private showForecast(indices: number[], text: string) {
+    let sumX = 0;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let count = 0;
+    for (const idx of indices) {
+      if (idx < 0 || !this.byIndex[idx]) continue;
+      const y = Math.floor(idx / this.w);
+      sumX += idx % this.w;
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+      count += 1;
+    }
+    if (count === 0) return;
+
+    const x = sumX / count;
+    const label = document.createElement('div');
+    label.className = 'hint-forecast';
+    label.textContent = text;
+    label.style.left = `${Math.min(86, Math.max(14, ((x + 0.5) / this.w) * 100))}%`;
+    if (minY <= 1) {
+      // у верхнего края подпись уходит под камни, чтобы не обрезалась
+      label.classList.add('below');
+      label.style.top = `${((maxY + 1) / this.h) * 100}%`;
+    } else {
+      label.style.top = `${(minY / this.h) * 100}%`;
+    }
+    this.tileLayer.appendChild(label);
   }
 
   clearHint() {
-    this.hintToken += 1;
     this.tileLayer.querySelectorAll('.hint').forEach((el) => el.classList.remove('hint'));
+    this.tileLayer.querySelectorAll('.hint-forecast').forEach((el) => el.remove());
   }
 
   select(index: number) {
