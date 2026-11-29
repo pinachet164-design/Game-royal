@@ -607,7 +607,7 @@ function buildLevel(id: number) {
   /** Подсвечивает возможный ход; false — если показать нечего. */
   function showHint(): boolean {
     if (busy || finished || !alive || hammerMode) return false;
-    const hint = findHint(state.board, state.chains, state.boxes);
+    const hint = findHint(state.board, state.chains, state.boxes, state.jelly);
     if (!hint) {
       toast('Ходов не видно — перемешиваем доску');
       void autoShuffle();

@@ -536,47 +536,110 @@ export interface Hint {
   b: number;
 }
 
-/** Свободный сосед для обмена — радугу можно двигать на любую плитку рядом. */
-function swapNeighbor(board: Board, chains: number[], boxes: number[], idx: number): number {
-  const x = idx % board.w;
-  const candidates: number[] = [];
-  if (x + 1 < board.w) candidates.push(idx + 1);
-  if (idx + board.w < board.cells.length) candidates.push(idx + board.w);
-  if (x > 0) candidates.push(idx - 1);
-  if (idx - board.w >= 0) candidates.push(idx - board.w);
-  for (const j of candidates) {
-    if (!board.cells[j]) continue;
-    if (swapAllowed({ chains, boxes }, idx, j)) return j;
+/** Насколько ценен спецкамень, который появится за этот ход. */
+const SPECIAL_BONUS: Record<Special, number> = { none: 0, row: 55, col: 55, bomb: 90, rainbow: 150 };
+
+/** Оценка хода: сколько камней снимется и что игрок за это получит. */
+function moveValue(
+  board: Board,
+  groups: MatchGroup[],
+  jelly: number[],
+  chains: number[],
+  boxes: number[],
+): number {
+  const initial = new Set<number>();
+  for (const group of groups) group.indices.forEach((idx) => initial.add(idx));
+  const cleared = expandSpecials(cloneBoard(board), initial, -1);
+
+  let value = cleared.size * 4;
+  for (const group of groups) value += SPECIAL_BONUS[group.special];
+
+  const boxHits = new Set<number>();
+  for (const idx of cleared) {
+    if (jelly[idx] > 0) value += 30;
+    if (chains[idx] > 0) value += 30;
+    for (const neighbor of orthoIndices(board, idx)) {
+      if (boxes[neighbor] > 0) boxHits.add(neighbor);
+    }
   }
-  return -1;
+  value += boxHits.size * 30;
+
+  for (const idx of initial) {
+    const tile = board.cells[idx];
+    if (tile && tile.special !== 'none') value += 20;
+  }
+  return value;
 }
 
-/** Первый доступный ход: обмен соседних камней или удар радугой. */
-export function findHint(board: Board, chains: number[], boxes: number[]): Hint | null {
-  for (let idx = 0; idx < board.cells.length; idx++) {
-    const tile = board.cells[idx];
-    if (!tile) continue;
-    if (!swapAllowed({ chains, boxes }, idx, idx)) continue;
-    if (tile.special === 'rainbow') {
-      const neighbor = swapNeighbor(board, chains, boxes, idx);
-      return { a: idx, b: neighbor >= 0 ? neighbor : idx };
+/** Самый выгодный доступный ход: обмен соседних камней или удар радугой. */
+export function findHint(
+  board: Board,
+  chains: number[],
+  boxes: number[],
+  jelly: number[] = [],
+): Hint | null {
+  const { w, cells } = board;
+  let best: Hint | null = null;
+  let bestValue = 0;
+  let lonelyRainbow = -1;
+
+  const consider = (a: number, b: number) => {
+    swapCells(board, a, b);
+    const specialA = board.cells[a]?.special ?? 'none';
+    const specialB = board.cells[b]?.special ?? 'none';
+    let value = 0;
+
+    if (specialA === 'rainbow' || specialB === 'rainbow') {
+      const partner = board.cells[specialA === 'rainbow' ? b : a];
+      value = specialA === 'rainbow' && specialB === 'rainbow'
+        ? 2000
+        : 150 + (partner ? colorIndices(board, partner.color).length * 5 : 0);
+    } else if (specialA !== 'none' && specialB !== 'none') {
+      value = 400;
     }
 
-    const x = idx % board.w;
-    if (x + 1 < board.w && swapAllowed({ chains, boxes }, idx, idx + 1)) {
-      swapCells(board, idx, idx + 1);
-      const ok = findMatches(board).length > 0;
-      swapCells(board, idx, idx + 1);
-      if (ok) return { a: idx, b: idx + 1 };
+    const groups = findMatches(board);
+    if (groups.length > 0) {
+      value = Math.max(value, moveValue(board, groups, jelly, chains, boxes));
     }
-    if (idx + board.w < board.cells.length && swapAllowed({ chains, boxes }, idx, idx + board.w)) {
-      swapCells(board, idx, idx + board.w);
-      const ok = findMatches(board).length > 0;
-      swapCells(board, idx, idx + board.w);
-      if (ok) return { a: idx, b: idx + board.w };
+
+    swapCells(board, a, b);
+    if (value > bestValue) {
+      bestValue = value;
+      best = { a, b };
+    }
+  };
+
+  for (let idx = 0; idx < cells.length; idx++) {
+    const tile = cells[idx];
+    if (!tile) continue;
+    if (!swapAllowed({ chains, boxes }, idx, idx)) continue;
+
+    const x = idx % w;
+    const down = idx + w < cells.length ? idx + w : -1;
+    const right = x + 1 < w ? idx + 1 : -1;
+
+    if (tile.special === 'rainbow') {
+      let movable = false;
+      for (const j of [right, down]) {
+        if (j < 0 || !cells[j] || !swapAllowed({ chains, boxes }, idx, j)) continue;
+        movable = true;
+        consider(idx, j);
+      }
+      if (!movable && lonelyRainbow < 0) lonelyRainbow = idx;
+      continue;
+    }
+
+    if (right >= 0 && cells[right] && swapAllowed({ chains, boxes }, idx, right)) {
+      consider(idx, right);
+    }
+    if (down >= 0 && cells[down] && swapAllowed({ chains, boxes }, idx, down)) {
+      consider(idx, down);
     }
   }
-  return null;
+
+  if (best) return best;
+  return lonelyRainbow >= 0 ? { a: lonelyRainbow, b: lonelyRainbow } : null;
 }
 
 export function hasMoves(board: Board, chains: number[], boxes: number[]): boolean {
