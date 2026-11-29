@@ -1,0 +1,124 @@
+import { BOARD_SIZE, CHAPTERS, mulberry32, type Level, type Objective } from './levels';
+
+const SIZE = BOARD_SIZE;
+const CELLS = SIZE * SIZE;
+
+export interface DailyTrial {
+  /** Дата в формате YYYY-MM-DD: одна на всех. */
+  date: string;
+  /** Сид целей и порогов — определяется только датой. */
+  seed: number;
+  /** Сид доски: у всех игроков одинаковый расклад. */
+  boardSeed: number;
+  level: Level;
+}
+
+/** Награда за звёзды в испытании дня (0 звёзд — ничего). */
+export function dailyReward(stars: number): number {
+  return [0, 100, 150, 220][Math.max(0, Math.min(3, stars))];
+}
+
+/** Стабильный номер дня: одинаковая строка даты даёт одинаковый сид у всех. */
+export function dayNumber(date: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < date.length; i++) {
+    hash ^= date.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+function empty(): number[] {
+  return new Array<number>(CELLS).fill(0);
+}
+
+function fillJelly(kind: number, layers: number): number[] {
+  const cells = empty();
+  const set = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= SIZE || y >= SIZE) return;
+    cells[y * SIZE + x] = layers;
+  };
+
+  if (kind === 1) {
+    for (const y of [2, 3, 4, 5]) for (let x = 1; x < 7; x++) set(x, y);
+  } else if (kind === 2) {
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) if (Math.abs(x - 3.5) + Math.abs(y - 3.5) <= 3.5) set(x, y);
+    }
+  } else if (kind === 3) {
+    for (let y = 1; y < SIZE - 1; y++) {
+      for (let x = 1; x < SIZE - 1; x++) if ((x + y) % 2 === 0) set(x, y);
+    }
+  } else {
+    for (const [cx, cy] of [[1, 1], [5, 1], [1, 5], [5, 5]]) {
+      for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) set(cx + x, cy + y);
+    }
+  }
+
+  return cells;
+}
+
+function scatter(count: number, rng: () => number, blocked: number[]): number[] {
+  const cells = empty();
+  const pool: number[] = [];
+  for (let i = 0; i < CELLS; i++) if (!blocked.includes(i)) pool.push(i);
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+  for (let i = 0; i < Math.min(count, pool.length); i++) cells[pool[i]] = 1;
+  return cells;
+}
+
+/**
+ * Испытание дня: цели, ходы, пороги звёзд и доска выводятся из даты,
+ * поэтому у всех игроков в один день один и тот же расклад.
+ */
+export function dailyTrial(date: string): DailyTrial {
+  const seed = dayNumber(date);
+  const rng = mulberry32(seed);
+
+  const chapter = Math.floor(rng() * CHAPTERS.length);
+  const colors = rng() < 0.55 ? 6 : 5;
+  const jellyKind = Math.floor(rng() * 5);
+  const layers = rng() < 0.3 ? 2 : 1;
+  const jelly = jellyKind === 0 ? empty() : fillJelly(jellyKind, layers);
+  const jellyCells = jelly.filter((value) => value > 0).length;
+
+  const boxCount = rng() < 0.45 ? 3 + Math.floor(rng() * 4) : 0;
+  const boxes = boxCount > 0 ? scatter(boxCount, rng, []) : empty();
+  const boxed = boxes.map((value, index) => (value > 0 ? index : -1)).filter((index) => index >= 0);
+  const chainCount = rng() < 0.5 ? 4 + Math.floor(rng() * 5) : 0;
+  const chains = chainCount > 0 ? scatter(chainCount, rng, boxed) : empty();
+  for (let i = 0; i < CELLS; i++) if (boxes[i] > 0) chains[i] = 0;
+
+  let moves = 21 + Math.floor(rng() * 5);
+  if (jellyCells > 0) moves += 2;
+  if (boxCount > 0) moves += 4;
+  if (chainCount > 0) moves += 2;
+
+  const objectives: Objective[] = [];
+  if (jellyCells > 0) objectives.push({ kind: 'jelly' });
+  if (boxCount > 0) objectives.push({ kind: 'box' });
+  const color = Math.floor(rng() * colors);
+  const count = 14 + Math.floor(rng() * 3) * 6;
+  objectives.push({ kind: 'collect', color, count });
+
+  const base = 1600 + jellyCells * 15 + boxCount * 30 + chainCount * 20;
+
+  const level: Level = {
+    id: 0,
+    chapter,
+    moves,
+    colors,
+    jelly,
+    chains,
+    boxes,
+    objectives,
+    starScores: [base, Math.round(base * 1.5), Math.round(base * 2.1)],
+  };
+
+  return { date, seed, boardSeed: (seed ^ 0x5f356495) >>> 0, level };
+}

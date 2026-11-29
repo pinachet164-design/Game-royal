@@ -1708,3 +1708,34 @@ body.hall-theme-6 {
   border-color: rgba(255, 224, 150, 0.45);
   font-size: 19px;
 }
+
+/* ---------- Испытание дня ---------- */
+
+.royal-card.trial {
+  grid-column: 1 / -1;
+  background: linear-gradient(120deg, rgba(108, 62, 168, 0.92), rgba(48, 22, 92, 0.95));
+}
+
+.royal-card.trial .royal-body {
+  flex: 1;
+}
+
+.royal-card.trial .stars {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.royal-card.trial.done {
+  border-color: rgba(243, 212, 137, 0.55);
+}
+
+.trial-go {
+  margin-left: auto;
+  flex: 0 0 auto;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f7dd95, #c8973a);
+  color: #3a2308;
+  font-size: 12px;
+  font-weight: 800;
+}

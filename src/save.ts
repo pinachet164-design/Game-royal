@@ -15,6 +15,8 @@ export interface SaveData {
   halls: number[];
   /** Сколько звёзд уже потрачено на залы. */
   starsSpent: number;
+  /** Испытание дня: когда сыграно и с каким результатом. */
+  trial: { last: string; stars: number; best: number };
 }
 
 const KEY = 'royal-family-save-v1';
@@ -34,6 +36,7 @@ function defaults(): SaveData {
     seenScenes: [],
     halls: [],
     starsSpent: 0,
+    trial: { last: '', stars: 0, best: 0 },
   };
 }
 
@@ -46,6 +49,15 @@ function cleanHalls(value: unknown): number[] {
     if (known.has(id) && !out.includes(id)) out.push(id);
   }
   return out;
+}
+
+function cleanTrial(value: unknown): SaveData['trial'] {
+  const base = defaults().trial;
+  if (!value || typeof value !== 'object') return base;
+  const raw = value as Partial<SaveData['trial']>;
+  const stars = Math.max(0, Math.min(3, Number(raw.stars ?? 0) || 0));
+  const best = Math.max(stars, Math.min(3, Number(raw.best ?? 0) || 0));
+  return { last: typeof raw.last === 'string' ? raw.last : '', stars, best };
 }
 
 export function loadSave(): SaveData {
@@ -63,6 +75,7 @@ export function loadSave(): SaveData {
       seenScenes: [...(parsed.seenScenes ?? [])],
       halls: cleanHalls(parsed.halls),
       starsSpent: Math.max(0, Number(parsed.starsSpent ?? 0) || 0),
+      trial: cleanTrial(parsed.trial),
     };
   } catch {
     return defaults();

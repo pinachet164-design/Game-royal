@@ -10,7 +10,8 @@ import {
   type SimState,
   type Step,
 } from './game/engine';
-import { CHAPTERS, LEVEL_COUNT, chapterOf, getLevel, type Level } from './game/levels';
+import { CHAPTERS, LEVEL_COUNT, chapterOf, getLevel, mulberry32, type Level } from './game/levels';
+import { dailyReward, dailyTrial, type DailyTrial } from './game/daily';
 import { gemSvg } from './ui/gems';
 import { Sfx } from './audio';
 import { dailyStatus, dateKey, loadSave, persist, resetSave } from './save';
@@ -42,6 +43,27 @@ function starLevel(level: Level, score: number): number {
 
 function formatScore(value: number): string {
   return Math.round(value).toLocaleString('ru-RU');
+}
+
+function formatDay(date: string): string {
+  const parsed = new Date(`${date}T12:00:00`);
+  if (Number.isNaN(parsed.getTime())) return date;
+  return parsed.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+}
+
+/** Карточка испытания дня на карте. */
+function dailyTrialCard(): string {
+  const today = dateKey();
+  const done = save.trial.last === today;
+  const stars = done ? save.trial.stars : 0;
+  return `<button class="royal-card trial ${done ? 'done' : 'ready'}" id="daily-trial">
+      <span class="royal-ico">⚔️</span>
+      <span class="royal-body">
+        <b>Испытание дня</b>
+        <small>${done ? `${formatDay(today)} · награда получена` : `${formatDay(today)} · 🪙 до ${dailyReward(3)}`}</small>
+      </span>
+      ${stars > 0 ? starsMarkup(stars) : '<span class="trial-go">играть</span>'}
+    </button>`;
 }
 
 interface LevelSnapshot {
@@ -194,6 +216,7 @@ function showMap() {
             <small>${daily.available ? `день ${daily.day} · 🪙 +${DAILY_REWARDS[daily.day - 1]}` : 'заходи каждый день'}</small>
           </span>
         </button>
+        ${dailyTrialCard()}
       </div>
 
       <div class="streak-bar">🔥 Серия побед: <b>${save.streak}</b> · рекорд <b>${save.bestStreak}</b></div>
@@ -237,6 +260,10 @@ function showMap() {
 
   app.querySelector<HTMLElement>('#open-chest')?.addEventListener('click', openChest);
   app.querySelector<HTMLElement>('#daily-bonus')?.addEventListener('click', claimDaily);
+  app.querySelector<HTMLElement>('#daily-trial')?.addEventListener('click', () => {
+    sfx.click();
+    showDailyIntro();
+  });
 
   app.querySelector<HTMLElement>('.hall-grid')?.addEventListener('click', (event) => {
     const card = (event.target as HTMLElement).closest<HTMLElement>('[data-hall]');
@@ -500,6 +527,48 @@ function levelIntro(id: number, onStart: () => void) {
   );
 }
 
+/** Карточка испытания дня: сегодняшние цели, пороги и награда. */
+function showDailyIntro() {
+  const today = dateKey();
+  const trial = dailyTrial(today);
+  const level = trial.level;
+  const claimed = save.trial.last === today;
+  const starCards = level.starScores
+    .map(
+      (threshold, index) => `<div class="star-goal">
+        <span class="star on sm">★</span>
+        <b>${formatScore(threshold)}</b>
+        <small>🪙 ${dailyReward(index + 1)}</small>
+      </div>`,
+    )
+    .join('');
+
+  openModal(
+    `<div class="intro-kicker">Испытание дня · ${formatDay(today)}</div>
+     <h2>Один расклад на всех</h2>
+     <p class="muted">Доска, цели и ходы заданы датой — сегодня они одинаковы у всех игроков.</p>
+     <div class="intro-goals">${levelGoalChips(level)}</div>
+     <div class="star-goals">${starCards}</div>
+     <p class="muted">Ходов: <b>${level.moves}</b> · ${
+       claimed ? 'награда сегодня уже получена' : 'награда за звёзды — раз в день'
+     }</p>
+     <button class="btn primary" data-act="start">${claimed ? 'Сыграть ещё' : 'Начать'}</button>
+     <button class="btn ghost" data-act="map">К карте</button>`,
+    (root, close) => {
+      root.querySelector('[data-act="start"]')?.addEventListener('click', () => {
+        sfx.click();
+        close();
+        buildLevel(0, trial);
+      });
+      root.querySelector('[data-act="map"]')?.addEventListener('click', () => {
+        sfx.click();
+        close();
+        showMap();
+      });
+    },
+  );
+}
+
 function showLevel(id: number) {
   const chapter = chapterOf(id);
   if (!save.seenScenes.includes(chapter)) {
@@ -511,18 +580,19 @@ function showLevel(id: number) {
   levelIntro(id, () => buildLevel(id));
 }
 
-function buildLevel(id: number) {
-  const level = getLevel(id);
+function buildLevel(id: number, trial?: DailyTrial) {
+  const level = trial ? trial.level : getLevel(id);
+  const rng = trial ? mulberry32(trial.boardSeed) : Math.random;
   const size = 8;
   const state: SimState = {
-    board: applyObstacles(makeBoard(size, size, level.colors, Math.random), level.boxes, level.colors, Math.random),
+    board: applyObstacles(makeBoard(size, size, level.colors, rng), level.boxes, level.colors, rng),
     jelly: level.jelly.slice(),
     chains: level.chains.slice(),
     boxes: level.boxes.slice(),
     collected: new Array<number>(6).fill(0),
     score: 0,
     colors: level.colors,
-    rng: Math.random,
+    rng,
   };
   const displayJelly = level.jelly.slice();
 
@@ -540,7 +610,7 @@ function buildLevel(id: number) {
     <div class="level-hud">
       <button class="icon-btn" id="back" aria-label="К карте">‹</button>
       <div class="hud-center">
-        <div class="level-title">Уровень ${id}</div>
+        <div class="level-title">${trial ? 'Испытание дня' : `Уровень ${id}`}</div>
         <div class="goals" id="goals"></div>
         <div class="star-meter" id="star-meter" title="1★ ${formatScore(level.starScores[0])} · 2★ ${formatScore(level.starScores[1])} · 3★ ${formatScore(level.starScores[2])}">
           <span class="sm-stars" aria-hidden="true"><i class="sm-star">★</i><i class="sm-star">★</i><i class="sm-star">★</i></span>
@@ -735,8 +805,8 @@ function buildLevel(id: number) {
   }
 
   function freshBoard() {
-    const board = makeBoard(size, size, level.colors, Math.random);
-    return applyObstacles(board, state.boxes, level.colors, Math.random);
+    const board = makeBoard(size, size, level.colors, rng);
+    return applyObstacles(board, state.boxes, level.colors, rng);
   }
 
   async function autoShuffle() {
@@ -800,6 +870,36 @@ function buildLevel(id: number) {
     const stars = Math.max(1, starLevel(level, score));
     const reward = coinsForStars(stars);
 
+    if (trial) {
+      const firstToday = save.trial.last !== trial.date;
+      const dailyCoins = dailyReward(stars);
+      if (firstToday) save.coins += dailyCoins;
+      save.trial.last = trial.date;
+      save.trial.stars = firstToday ? stars : Math.max(save.trial.stars, stars);
+      save.trial.best = Math.max(save.trial.best, stars);
+      persist(save);
+
+      sfx.win();
+      for (let i = 0; i < stars; i++) setTimeout(() => sfx.star(i), 380 + i * 160);
+      await sleep(340);
+      if (!alive) return;
+
+      openModal(
+        `<div class="modal-stars">${starsMarkup(stars, 'lg')}</div>
+         <h2>Испытание пройдено!</h2>
+         <p class="muted">Расклад дня · очки <b>${formatScore(score)}</b></p>
+         <div class="reward">${firstToday ? `🪙 +${dailyCoins}` : 'награда сегодня уже получена'}</div>
+         <p class="muted small">Лучший результат: ${starsMarkup(Math.max(save.trial.stars, stars))}</p>
+         <button class="btn primary" data-act="again">Ещё раз</button>
+         <button class="btn ghost" data-act="map">К карте</button>`,
+        (root) => {
+          root.querySelector('[data-act="again"]')?.addEventListener('click', () => buildLevel(id, trial));
+          root.querySelector('[data-act="map"]')?.addEventListener('click', showMap);
+        },
+      );
+      return;
+    }
+
     save.coins += reward;
     save.stars[id] = Math.max(save.stars[id] ?? 0, stars);
     save.unlocked = Math.min(LEVEL_COUNT, Math.max(save.unlocked, id + 1));
@@ -845,6 +945,35 @@ function buildLevel(id: number) {
   }
 
   async function runLose() {
+    if (trial) {
+      sfx.lose();
+      openModal(
+        `<h2>Ходы закончились</h2>
+         <p class="muted">Испытание дня не сдано — расклад тот же, попробуй ещё раз. Награда ждёт до полуночи.</p>
+         <button class="btn gold" data-act="moves">+5 ходов · ${COST.moves} 🪙</button>
+         <button class="btn primary" data-act="retry">Ещё раз</button>
+         <button class="btn ghost" data-act="map">К карте</button>`,
+        (root, close) => {
+          root.querySelector('[data-act="moves"]')?.addEventListener('click', () => {
+            if (save.coins < COST.moves) {
+              toast('Не хватает монет');
+              return;
+            }
+            save.coins -= COST.moves;
+            persist(save);
+            moves += 5;
+            if (undoSnapshot) undoSnapshot.moves += 5;
+            finished = false;
+            refreshHud();
+            close();
+          });
+          root.querySelector('[data-act="retry"]')?.addEventListener('click', () => buildLevel(id, trial));
+          root.querySelector('[data-act="map"]')?.addEventListener('click', () => showMap());
+        },
+      );
+      return;
+    }
+
     save.streak = 0;
     persist(save);
     sfx.lose();
@@ -869,6 +998,7 @@ function buildLevel(id: number) {
           close();
         });
         root.querySelector('[data-act="retry"]')?.addEventListener('click', () => buildLevel(id));
+
         root.querySelector('[data-act="map"]')?.addEventListener('click', () => showMap());
       },
     );
