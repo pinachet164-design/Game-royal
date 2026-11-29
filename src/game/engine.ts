@@ -536,8 +536,93 @@ export interface Hint {
   b: number;
 }
 
+/** Цель уровня, под которую подбирается подсказка. */
+export interface HintGoal {
+  kind: 'jelly' | 'box' | 'chain' | 'collect';
+  color?: number;
+  count?: number;
+}
+
+export interface HintContext {
+  goals?: HintGoal[];
+  colors?: number;
+  collected?: number[];
+}
+
 /** Насколько ценен спецкамень, который появится за этот ход. */
 const SPECIAL_BONUS: Record<Special, number> = { none: 0, row: 55, col: 55, bomb: 90, rainbow: 150 };
+
+/** Сколько стоит спецкамень, оставшийся на доске после хода. */
+const SPECIAL_LEFT: Record<Special, number> = { none: 0, row: 100, col: 100, bomb: 160, rainbow: 260 };
+
+/** Вес одного шага цели: снятая льдинка, слой цепи или ящика. */
+const GOAL_STEP = 150;
+/** Вес одного камня нужного цвета в копилку цели. */
+const GOAL_COLLECT = 45;
+/** Награда за цель, добитую этим ходом. */
+const GOAL_DONE = 250;
+
+/** Сколько лучших ходов просчитывается полным каскадом. */
+const CASCADE_CANDIDATES = 10;
+/** Сколько вариантов заполнения пробуется на каждый ход. */
+const CASCADE_SAMPLES = 5;
+
+/**
+ * Одинаковый поток новых камней для всех вариантов: иначе сравнение каскадов
+ * решает случайность заполнения, а не сам ход.
+ */
+function hintRng(sample: number): () => number {
+  let seed = (0x9e3779b9 + sample * 0x85ebca6b) >>> 0;
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+interface GoalState {
+  jelly: number[];
+  chains: number[];
+  boxes: number[];
+  collected: number[];
+}
+
+function goalDone(state: GoalState, goal: HintGoal): boolean {
+  if (goal.kind === 'jelly') return state.jelly.every((value) => value === 0);
+  if (goal.kind === 'box') return state.boxes.every((value) => value === 0);
+  if (goal.kind === 'chain') return state.chains.every((value) => value === 0);
+  return (state.collected[goal.color ?? -1] ?? 0) >= (goal.count ?? Infinity);
+}
+
+function cellsLeft(values: number[]): number {
+  let left = 0;
+  for (const value of values) if (value > 0) left += 1;
+  return left;
+}
+
+/** Прогресс по целям уровня за один ход. */
+function goalValue(before: GoalState, after: GoalState, goals: HintGoal[]): number {
+  let value = 0;
+  value += (cellsLeft(before.jelly) - cellsLeft(after.jelly)) * GOAL_STEP;
+  value += (cellsLeft(before.boxes) - cellsLeft(after.boxes)) * GOAL_STEP;
+
+  let chainLayers = 0;
+  for (let i = 0; i < before.chains.length; i++) {
+    chainLayers += Math.max(0, before.chains[i] - after.chains[i]);
+  }
+  value += chainLayers * GOAL_STEP;
+
+  for (const goal of goals) {
+    if (goal.kind !== 'collect' || goal.color === undefined) continue;
+    const gained = (after.collected[goal.color] ?? 0) - (before.collected[goal.color] ?? 0);
+    const need = Math.max(0, (goal.count ?? 0) - (before.collected[goal.color] ?? 0));
+    value += Math.min(gained, need) * GOAL_COLLECT;
+  }
+
+  for (const goal of goals) {
+    if (!goalDone(before, goal) && goalDone(after, goal)) value += GOAL_DONE;
+  }
+  return value;
+}
 
 /** Оценка хода: сколько камней снимется и что игрок за это получит. */
 function moveValue(
@@ -571,16 +656,75 @@ function moveValue(
   return value;
 }
 
+/**
+ * Настоящий каскад за ход на копии поля: падения, новые камни, комбо,
+ * срабатывания спецкамней и прогресс по целям.
+ */
+function cascadeValue(
+  board: Board,
+  chains: number[],
+  boxes: number[],
+  jelly: number[],
+  collected: number[],
+  goals: HintGoal[],
+  colors: number,
+  a: number,
+  b: number,
+): number | null {
+  const before: GoalState = {
+    jelly: jelly.slice(),
+    chains: chains.slice(),
+    boxes: boxes.slice(),
+    collected: collected.slice(),
+  };
+
+  let total = 0;
+  let samples = 0;
+  for (let sample = 0; sample < CASCADE_SAMPLES; sample++) {
+    const sim: SimState = {
+      board: cloneBoard(board),
+      jelly: before.jelly.slice(),
+      chains: before.chains.slice(),
+      boxes: before.boxes.slice(),
+      collected: before.collected.slice(),
+      score: 0,
+      colors,
+      rng: hintRng(sample),
+    };
+
+    if (!resolveAfterSwap(sim, a, b)) continue;
+
+    let value = sim.score;
+    value += goalValue(before, sim, goals);
+    for (const tile of sim.board.cells) {
+      if (tile && tile.special !== 'none') value += SPECIAL_LEFT[tile.special];
+    }
+    total += value;
+    samples += 1;
+  }
+
+  return samples > 0 ? total / samples : null;
+}
+
 /** Самый выгодный доступный ход: обмен соседних камней или удар радугой. */
 export function findHint(
   board: Board,
   chains: number[],
   boxes: number[],
   jelly: number[] = [],
+  context: HintContext = {},
 ): Hint | null {
   const { w, cells } = board;
-  let best: Hint | null = null;
-  let bestValue = 0;
+  const goals = context.goals ?? [];
+  const collected = context.collected ?? new Array<number>(6).fill(0);
+
+  let colors = context.colors ?? 0;
+  if (!colors) {
+    for (const tile of cells) if (tile && tile.color + 1 > colors) colors = tile.color + 1;
+    colors = Math.max(3, colors);
+  }
+
+  const candidates: { a: number; b: number; quick: number }[] = [];
   let lonelyRainbow = -1;
 
   const consider = (a: number, b: number) => {
@@ -604,10 +748,7 @@ export function findHint(
     }
 
     swapCells(board, a, b);
-    if (value > bestValue) {
-      bestValue = value;
-      best = { a, b };
-    }
+    if (value > 0) candidates.push({ a, b, quick: value });
   };
 
   for (let idx = 0; idx < cells.length; idx++) {
@@ -635,6 +776,32 @@ export function findHint(
     }
     if (down >= 0 && cells[down] && swapAllowed({ chains, boxes }, idx, down)) {
       consider(idx, down);
+    }
+  }
+
+  // Быстрая оценка отсеивает слабые ходы, полный каскад считается только для лучших.
+  candidates.sort((left, right) => right.quick - left.quick);
+
+  let best: Hint | null = null;
+  let bestValue = -Infinity;
+  const limit = Math.min(CASCADE_CANDIDATES, candidates.length);
+  for (let i = 0; i < limit; i++) {
+    const candidate = candidates[i];
+    const value = cascadeValue(
+      board,
+      chains,
+      boxes,
+      jelly,
+      collected,
+      goals,
+      colors,
+      candidate.a,
+      candidate.b,
+    );
+    if (value === null) continue;
+    if (value > bestValue) {
+      bestValue = value;
+      best = { a: candidate.a, b: candidate.b };
     }
   }
 
