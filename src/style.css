@@ -1729,6 +1729,11 @@ body.hall-theme-6 {
   border-color: rgba(243, 212, 137, 0.55);
 }
 
+.royal-card.trial .trial-streak {
+  color: #ffd9a0;
+  font-weight: 700;
+}
+
 .trial-go {
   margin-left: auto;
   flex: 0 0 auto;

@@ -11,10 +11,10 @@ import {
   type Step,
 } from './game/engine';
 import { CHAPTERS, LEVEL_COUNT, chapterOf, getLevel, mulberry32, type Level } from './game/levels';
-import { dailyReward, dailyTrial, type DailyTrial } from './game/daily';
+import { dailyReward, dailyTrial, trialReward, trialStreakBonus, type DailyTrial } from './game/daily';
 import { gemSvg } from './ui/gems';
 import { Sfx } from './audio';
-import { dailyStatus, dateKey, loadSave, persist, resetSave } from './save';
+import { dailyStatus, dateKey, loadSave, persist, resetSave, trialStreak } from './save';
 import { STORY, scenerySvg } from './story';
 import { HALLS, hallById, hallRewardLine, type Hall } from './halls';
 import type { Cell } from './game/types';
@@ -51,16 +51,34 @@ function formatDay(date: string): string {
   return parsed.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
 }
 
+/** Склонение слова «день» по числу. */
+function dayWord(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return 'день';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'дня';
+  return 'дней';
+}
+
+function trialStreakLine(count: number): string {
+  return `🔥 серия: ${count} ${dayWord(count)}`;
+}
+
 /** Карточка испытания дня на карте. */
 function dailyTrialCard(): string {
   const today = dateKey();
   const done = save.trial.last === today;
   const stars = done ? save.trial.stars : 0;
+  const streak = trialStreak(save);
+  const days = done ? streak.current : streak.next;
+  const bonus = trialStreakBonus(days);
+  const top = trialReward(3, days);
   return `<button class="royal-card trial ${done ? 'done' : 'ready'}" id="daily-trial">
       <span class="royal-ico">⚔️</span>
       <span class="royal-body">
         <b>Испытание дня</b>
-        <small>${done ? `${formatDay(today)} · награда получена` : `${formatDay(today)} · 🪙 до ${dailyReward(3)}`}</small>
+        <small>${done ? `${formatDay(today)} · награда получена` : `${formatDay(today)} · 🪙 до ${top}`}</small>
+        <small class="trial-streak">${trialStreakLine(days)}${bonus > 0 ? ` · 🪙 +${bonus}` : ''}</small>
       </span>
       ${stars > 0 ? starsMarkup(stars) : '<span class="trial-go">играть</span>'}
     </button>`;
@@ -533,12 +551,15 @@ function showDailyIntro() {
   const trial = dailyTrial(today);
   const level = trial.level;
   const claimed = save.trial.last === today;
+  const streak = trialStreak(save);
+  const todayStreak = claimed ? streak.current : streak.next;
+  const bonus = trialStreakBonus(todayStreak);
   const starCards = level.starScores
     .map(
       (threshold, index) => `<div class="star-goal">
         <span class="star on sm">★</span>
         <b>${formatScore(threshold)}</b>
-        <small>🪙 ${dailyReward(index + 1)}</small>
+        <small>🪙 ${dailyReward(index + 1) + bonus}</small>
       </div>`,
     )
     .join('');
@@ -549,9 +570,12 @@ function showDailyIntro() {
      <p class="muted">Доска, цели и ходы заданы датой — сегодня они одинаковы у всех игроков.</p>
      <div class="intro-goals">${levelGoalChips(level)}</div>
      <div class="star-goals">${starCards}</div>
+     <p class="streak-line">${trialStreakLine(todayStreak)}${
+       bonus > 0 ? ` · прибавка 🪙 +${bonus}` : ''
+     }</p>
      <p class="muted">Ходов: <b>${level.moves}</b> · ${
        claimed ? 'награда сегодня уже получена' : 'награда за звёзды — раз в день'
-     }</p>
+     } · играй каждый день, и награда растёт</p>
      <button class="btn primary" data-act="start">${claimed ? 'Сыграть ещё' : 'Начать'}</button>
      <button class="btn ghost" data-act="map">К карте</button>`,
     (root, close) => {
@@ -872,12 +896,22 @@ function buildLevel(id: number, trial?: DailyTrial) {
 
     if (trial) {
       const firstToday = save.trial.last !== trial.date;
+      const before = trialStreak(save);
+      const streak = firstToday ? before.next : before.current;
+      const bonus = trialStreakBonus(streak);
       const dailyCoins = dailyReward(stars);
-      if (firstToday) save.coins += dailyCoins;
+      const totalCoins = dailyCoins + bonus;
+      if (firstToday) {
+        save.coins += totalCoins;
+        save.trial.streak = streak;
+      }
       save.trial.last = trial.date;
       save.trial.stars = firstToday ? stars : Math.max(save.trial.stars, stars);
       save.trial.best = Math.max(save.trial.best, stars);
       persist(save);
+      const streakNote = `${trialStreakLine(streak)}${
+        firstToday && bonus > 0 ? ` · 🪙 +${bonus} за серию` : ''
+      }`;
 
       sfx.win();
       for (let i = 0; i < stars; i++) setTimeout(() => sfx.star(i), 380 + i * 160);
@@ -888,7 +922,8 @@ function buildLevel(id: number, trial?: DailyTrial) {
         `<div class="modal-stars">${starsMarkup(stars, 'lg')}</div>
          <h2>Испытание пройдено!</h2>
          <p class="muted">Расклад дня · очки <b>${formatScore(score)}</b></p>
-         <div class="reward">${firstToday ? `🪙 +${dailyCoins}` : 'награда сегодня уже получена'}</div>
+         <div class="reward">${firstToday ? `🪙 +${totalCoins}` : 'награда сегодня уже получена'}</div>
+         <p class="streak-line">${streakNote}</p>
          <p class="muted small">Лучший результат: ${starsMarkup(Math.max(save.trial.stars, stars))}</p>
          <button class="btn primary" data-act="again">Ещё раз</button>
          <button class="btn ghost" data-act="map">К карте</button>`,

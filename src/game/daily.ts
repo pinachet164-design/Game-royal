@@ -18,6 +18,24 @@ export function dailyReward(stars: number): number {
   return [0, 100, 150, 220][Math.max(0, Math.min(3, stars))];
 }
 
+/** Прибавка за каждый следующий день серии. */
+export const TRIAL_STREAK_BONUS = 25;
+
+/** После какого дня серии прибавка перестаёт расти. */
+export const TRIAL_STREAK_CAP = 6;
+
+/** Надбавка к награде за серию подряд сыгранных дней. */
+export function trialStreakBonus(streak: number): number {
+  const days = Math.max(0, Math.floor(streak) - 1);
+  return Math.min(TRIAL_STREAK_CAP, days) * TRIAL_STREAK_BONUS;
+}
+
+/** Итоговая награда за испытание: звёзды плюс надбавка за серию. */
+export function trialReward(stars: number, streak = 1): number {
+  if (stars <= 0) return 0;
+  return dailyReward(stars) + trialStreakBonus(streak);
+}
+
 /** Стабильный номер дня: одинаковая строка даты даёт одинаковый сид у всех. */
 export function dayNumber(date: string): number {
   let hash = 2166136261;

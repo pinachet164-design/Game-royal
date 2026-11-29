@@ -15,8 +15,8 @@ export interface SaveData {
   halls: number[];
   /** Сколько звёзд уже потрачено на залы. */
   starsSpent: number;
-  /** Испытание дня: когда сыграно и с каким результатом. */
-  trial: { last: string; stars: number; best: number };
+  /** Испытание дня: когда сыграно, с каким результатом и сколько дней подряд. */
+  trial: { last: string; stars: number; best: number; streak: number };
 }
 
 const KEY = 'royal-family-save-v1';
@@ -36,7 +36,7 @@ function defaults(): SaveData {
     seenScenes: [],
     halls: [],
     starsSpent: 0,
-    trial: { last: '', stars: 0, best: 0 },
+    trial: { last: '', stars: 0, best: 0, streak: 0 },
   };
 }
 
@@ -57,7 +57,8 @@ function cleanTrial(value: unknown): SaveData['trial'] {
   const raw = value as Partial<SaveData['trial']>;
   const stars = Math.max(0, Math.min(3, Number(raw.stars ?? 0) || 0));
   const best = Math.max(stars, Math.min(3, Number(raw.best ?? 0) || 0));
-  return { last: typeof raw.last === 'string' ? raw.last : '', stars, best };
+  const streak = Math.max(0, Math.min(999, Math.floor(Number(raw.streak ?? 0) || 0)));
+  return { last: typeof raw.last === 'string' ? raw.last : '', stars, best, streak };
 }
 
 export function loadSave(): SaveData {
@@ -102,6 +103,25 @@ export function dateKey(offsetDays = 0): string {
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * Серия дней подряд в испытании: `current` — уже набранная серия,
+ * `next` — какой она станет, если пройти сегодняшний расклад.
+ */
+export function trialStreak(data: SaveData): { current: number; next: number; done: boolean } {
+  const today = dateKey();
+  const done = data.trial.last === today;
+  const streak = Math.max(0, data.trial.streak);
+  if (done) {
+    const current = Math.max(1, streak);
+    return { current, next: current, done };
+  }
+  if (data.trial.last === dateKey(-1)) {
+    const current = Math.max(1, streak);
+    return { current, next: current + 1, done };
+  }
+  return { current: 0, next: 1, done };
 }
 
 export function dailyStatus(data: SaveData): { available: boolean; day: number } {
