@@ -2,6 +2,7 @@ import './style.css';
 import { BoardView } from './game/boardView';
 import {
   applyObstacles,
+  findHint,
   hasMoves,
   makeBoard,
   resolveAfterSwap,
@@ -23,7 +24,7 @@ const sfx = new Sfx(save.sound);
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const COST = { hammer: 40, shuffle: 60, moves: 80 };
+const COST = { hint: 20, hammer: 40, shuffle: 60, moves: 80 };
 const CHEST_WINS = 3;
 const DAILY_REWARDS = [50, 70, 90, 120, 150, 200, 300];
 
@@ -554,6 +555,7 @@ function buildLevel(id: number) {
       <div class="score-pill">Очки <b id="score">0</b></div>
       <div class="coin-pill">🪙 <b id="coins">${save.coins}</b></div>
       <div class="boosters">
+        <button class="booster hint" data-booster="hint" title="Подсказка: подсветить возможный ход" aria-label="Подсказать ход"><span class="booster-icon">💡</span><span class="booster-cost">${COST.hint}</span></button>
         <button class="booster undo" id="undo" title="Отменить последний ход" aria-label="Отменить ход" disabled>↩</button>
         <button class="booster" data-booster="hammer" title="Молот: убрать плитку, ящик или цепь"><span class="booster-icon">🔨</span><span class="booster-cost">${COST.hammer}</span></button>
         <button class="booster" data-booster="shuffle" title="Перемешать доску"><span class="booster-icon">🔀</span><span class="booster-cost">${COST.shuffle}</span></button>
@@ -602,6 +604,22 @@ function buildLevel(id: number) {
   }
   refreshHud();
 
+  /** Подсвечивает возможный ход; false — если показать нечего. */
+  function showHint(): boolean {
+    if (busy || finished || !alive || hammerMode) return false;
+    const hint = findHint(state.board, state.chains, state.boxes);
+    if (!hint) {
+      toast('Ходов не видно — перемешиваем доску');
+      void autoShuffle();
+      return false;
+    }
+    selected = -1;
+    view.select(-1);
+    view.hint([hint.a, hint.b]);
+    sfx.click();
+    return true;
+  }
+
   function takeSnapshot(): LevelSnapshot {
     return {
       cells: state.board.cells.map((tile) => (tile ? { ...tile } : null)),
@@ -640,6 +658,7 @@ function buildLevel(id: number) {
     if (busy || finished || !alive || !undoSnapshot) return;
     const snapshot = undoSnapshot;
     undoSnapshot = null;
+    view.clearHint();
     sfx.click();
     applySnapshot(snapshot);
     toast('Ход отменён');
@@ -726,6 +745,7 @@ function buildLevel(id: number) {
 
   async function doSwap(a: number, b: number) {
     busy = true;
+    view.clearHint();
     const before = takeSnapshot();
     const result = resolveAfterSwap(state, a, b);
     if (!result) {
@@ -750,6 +770,7 @@ function buildLevel(id: number) {
 
   async function useHammer(index: number) {
     busy = true;
+    view.clearHint();
     undoSnapshot = null;
     const steps = resolveHammer(state, index);
     await playSteps(steps);
@@ -760,6 +781,7 @@ function buildLevel(id: number) {
 
   async function doShuffle() {
     busy = true;
+    view.clearHint();
     undoSnapshot = null;
     state.board = freshBoard();
     view.render(state.board);
@@ -903,6 +925,7 @@ function buildLevel(id: number) {
     if (busy || finished || !alive) return;
     const index = view.indexFromEvent(event);
     if (index < 0) return;
+    view.clearHint();
 
     if (hammerMode) {
       hammerMode = false;
@@ -942,6 +965,18 @@ function buildLevel(id: number) {
       if (busy || finished || !alive) return;
       const kind = button.dataset.booster;
       if (!kind) return;
+      if (kind === 'hint') {
+        if (save.coins < COST.hint) {
+          toast('Не хватает монет');
+          return;
+        }
+        view.clearHint();
+        if (!showHint()) return;
+        save.coins -= COST.hint;
+        persist(save);
+        refreshHud();
+        return;
+      }
       if (kind === 'hammer') {
         if (save.coins < COST.hammer) {
           toast('Не хватает монет');

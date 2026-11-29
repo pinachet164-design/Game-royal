@@ -615,6 +615,17 @@ h2,
   animation: shake 0.3s ease;
 }
 
+.tile.hint .gem {
+  animation: hint-pulse 0.65s ease-in-out 3;
+}
+
+@keyframes hint-pulse {
+  50% {
+    transform: scale(1.16);
+    filter: drop-shadow(0 0 14px rgba(255, 245, 190, 1)) brightness(1.3);
+  }
+}
+
 @keyframes shake {
   25% {
     margin-left: -4px;
@@ -1662,4 +1673,10 @@ body.hall-theme-6 {
   opacity: 0.35;
   cursor: default;
   box-shadow: none;
+}
+
+.booster.hint {
+  background: linear-gradient(180deg, rgba(96, 74, 40, 0.95), rgba(48, 32, 18, 0.95));
+  border-color: rgba(255, 224, 150, 0.45);
+  font-size: 19px;
 }

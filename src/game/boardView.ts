@@ -13,6 +13,7 @@ export class BoardView {
   private selectedIndex = -1;
   private chains: number[] = [];
   private boxes: number[] = [];
+  private hintToken = 0;
 
   constructor(root: HTMLElement, w: number, h: number) {
     this.root = root;
@@ -150,6 +151,7 @@ export class BoardView {
     }
 
     if (this.selectedIndex >= 0) this.byIndex[this.selectedIndex]?.classList.add('selected');
+    this.clearHint();
   }
 
   flashClear(indices: number[]) {
@@ -163,6 +165,25 @@ export class BoardView {
       el.classList.add('shake');
       setTimeout(() => el.classList.remove('shake'), 320);
     }
+  }
+
+  /** Подсветить камни возможного хода и погасить через пару секунд. */
+  hint(indices: number[]) {
+    this.clearHint();
+    if (indices.length === 0) return;
+    for (const idx of indices) {
+      if (idx >= 0) this.byIndex[idx]?.classList.add('hint');
+    }
+    const token = this.hintToken;
+    setTimeout(() => {
+      if (token !== this.hintToken) return;
+      this.tileLayer.querySelectorAll('.hint').forEach((el) => el.classList.remove('hint'));
+    }, 1900);
+  }
+
+  clearHint() {
+    this.hintToken += 1;
+    this.tileLayer.querySelectorAll('.hint').forEach((el) => el.classList.remove('hint'));
   }
 
   select(index: number) {

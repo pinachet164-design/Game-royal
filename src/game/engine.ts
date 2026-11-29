@@ -531,26 +531,54 @@ export function applyObstacles(board: Board, boxes: number[], colors: number, rn
   return gravity({ w: board.w, h: board.h, cells }, colors, rng, blocked);
 }
 
-export function hasMoves(board: Board, chains: number[], boxes: number[]): boolean {
+export interface Hint {
+  a: number;
+  b: number;
+}
+
+/** Свободный сосед для обмена — радугу можно двигать на любую плитку рядом. */
+function swapNeighbor(board: Board, chains: number[], boxes: number[], idx: number): number {
+  const x = idx % board.w;
+  const candidates: number[] = [];
+  if (x + 1 < board.w) candidates.push(idx + 1);
+  if (idx + board.w < board.cells.length) candidates.push(idx + board.w);
+  if (x > 0) candidates.push(idx - 1);
+  if (idx - board.w >= 0) candidates.push(idx - board.w);
+  for (const j of candidates) {
+    if (!board.cells[j]) continue;
+    if (swapAllowed({ chains, boxes }, idx, j)) return j;
+  }
+  return -1;
+}
+
+/** Первый доступный ход: обмен соседних камней или удар радугой. */
+export function findHint(board: Board, chains: number[], boxes: number[]): Hint | null {
   for (let idx = 0; idx < board.cells.length; idx++) {
     const tile = board.cells[idx];
     if (!tile) continue;
     if (!swapAllowed({ chains, boxes }, idx, idx)) continue;
-    if (tile.special === 'rainbow') return true;
+    if (tile.special === 'rainbow') {
+      const neighbor = swapNeighbor(board, chains, boxes, idx);
+      return { a: idx, b: neighbor >= 0 ? neighbor : idx };
+    }
 
     const x = idx % board.w;
     if (x + 1 < board.w && swapAllowed({ chains, boxes }, idx, idx + 1)) {
       swapCells(board, idx, idx + 1);
       const ok = findMatches(board).length > 0;
       swapCells(board, idx, idx + 1);
-      if (ok) return true;
+      if (ok) return { a: idx, b: idx + 1 };
     }
     if (idx + board.w < board.cells.length && swapAllowed({ chains, boxes }, idx, idx + board.w)) {
       swapCells(board, idx, idx + board.w);
       const ok = findMatches(board).length > 0;
       swapCells(board, idx, idx + board.w);
-      if (ok) return true;
+      if (ok) return { a: idx, b: idx + board.w };
     }
   }
-  return false;
+  return null;
+}
+
+export function hasMoves(board: Board, chains: number[], boxes: number[]): boolean {
+  return findHint(board, chains, boxes) !== null;
 }
