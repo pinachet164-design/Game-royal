@@ -490,8 +490,11 @@ export function resolveAfterSwap(state: SimState, a: number, b: number): SwapRes
   }
 
   if (rainbowIdx >= 0) {
+    // Заменяем камень копией, а не меняем special на месте: доска для просчёта
+    // подсказки — поверхностная копия и делит объекты камней с настоящей, поэтому
+    // запись в поле камня стирала бы радугу на поле после каждого хода.
     const rainbowTile = state.board.cells[rainbowIdx];
-    if (rainbowTile) rainbowTile.special = 'none';
+    if (rainbowTile) state.board.cells[rainbowIdx] = { ...rainbowTile, special: 'none' };
     if (clearWholeBoard) {
       state.board.cells.forEach((tile, i) => {
         if (tile) extra.add(i);
