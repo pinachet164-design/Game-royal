@@ -2,6 +2,7 @@ import './style.css';
 import { BoardView } from './game/boardView';
 import {
   applyObstacles,
+  dropBonusBomb,
   findHint,
   hasMoves,
   makeBoard,
@@ -692,7 +693,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
     scoreEl.textContent = String(score);
     coinsEl.textContent = String(save.coins);
     goalsEl.innerHTML = goalMarkup(level, state);
-    movesBadge.classList.toggle('low', moves <= 3);
+    movesBadge.classList.toggle('low', moves <= 3 && !finished);
     updateStarMeter();
     syncUndo();
   }
@@ -779,10 +780,11 @@ function buildLevel(id: number, trial?: DailyTrial) {
     rainbow: 'Радуга!',
   };
 
-  async function playSteps(steps: Step[]) {
+  async function playSteps(steps: Step[], pace = 1) {
     for (const step of steps) {
       if (!alive) return;
       if (step.kind === 'clear') {
+        for (const blast of step.blasts) view.blast(blast.index, blast.special);
         view.flashClear(step.cleared);
         sfx.match(step.combo);
         if (step.combo >= 2) boardPop(`Комбо ×${step.combo}`, step.combo >= 4 ? 'hot' : '');
@@ -800,15 +802,15 @@ function buildLevel(id: number, trial?: DailyTrial) {
         }
         score += step.scoreGain;
         refreshHud();
-        await sleep(200);
+        await sleep(200 * pace);
         if (!alive) return;
         view.render(step.board);
         view.setJelly(displayJelly);
         view.setObstacles(step.chains, step.boxes);
-        await sleep(70);
+        await sleep(70 * pace);
       } else {
         view.render(step.board);
-        await sleep(190);
+        await sleep(190 * pace);
       }
     }
   }
@@ -817,7 +819,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
     if (finished || !alive) return;
     if (objectivesDone(level, state)) {
       finished = true;
-      void runWin();
+      void finishWithBonus();
       return;
     }
     if (moves <= 0) {
@@ -826,6 +828,41 @@ function buildLevel(id: number, trial?: DailyTrial) {
       return;
     }
     if (!hasMoves(state.board, state.chains, state.boxes)) void autoShuffle();
+  }
+
+  /**
+   * Салют на финише: каждый неиспользованный ход становится бомбой, а очки
+   * за взрывы идут в итоговый счёт — и в звёзды.
+   */
+  async function runBonus() {
+    const total = moves;
+    if (total <= 0) return;
+    const pace = total > 12 ? 0.3 : total > 6 ? 0.4 : 0.55;
+    toast(`Неиспользованных ходов: ${total} — салют!`);
+
+    for (let i = 0; i < total; i++) {
+      if (!alive) return;
+      const bomb = dropBonusBomb(state);
+      if (!bomb) break;
+      moves -= 1;
+      refreshHud();
+      view.render(bomb.board);
+      view.setObstacles(state.chains, state.boxes);
+      await sleep(140 * pace);
+      if (!alive) return;
+      view.blast(bomb.index, 'bomb');
+      await playSteps(bomb.steps, pace);
+    }
+
+    if (!alive) return;
+    boardPop('Салют!', 'hot');
+    await sleep(240);
+  }
+
+  async function finishWithBonus() {
+    await runBonus();
+    if (!alive) return;
+    await runWin();
   }
 
   function freshBoard() {

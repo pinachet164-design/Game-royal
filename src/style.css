@@ -666,6 +666,124 @@ h2,
   }
 }
 
+/* Взрывы спецкамней: разноцветные молнии поверх доски. */
+.fx-layer {
+  position: absolute;
+  inset: 5px;
+  z-index: 9;
+  pointer-events: none;
+}
+
+.blast {
+  position: absolute;
+  pointer-events: none;
+}
+
+.blast svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.blast .bolt {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1 1;
+  stroke-dashoffset: 1;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.85));
+  animation: bolt-strike 0.52s ease-out forwards;
+}
+
+.blast .bolt.core {
+  stroke: #fff;
+  stroke-width: 0.9;
+  opacity: 0.9;
+}
+
+.blast .bolt.core.wide {
+  stroke-width: 1.6;
+}
+
+@keyframes bolt-strike {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  55% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+.blast .blast-flash {
+  position: absolute;
+  pointer-events: none;
+}
+
+.blast.line .blast-flash {
+  inset: -4% 0;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0));
+  mix-blend-mode: screen;
+  animation: blast-fade 0.4s ease-out forwards;
+}
+
+.blast.line.col .blast-flash {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0));
+}
+
+.blast.bomb .bolt {
+  stroke-width: 3.2;
+  filter: drop-shadow(0 0 7px rgba(255, 255, 255, 0.95)) drop-shadow(0 0 14px rgba(255, 214, 140, 0.6));
+}
+
+.blast.bomb .blast-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 18px 8px rgba(255, 196, 110, 0.75), inset 0 0 14px rgba(255, 255, 255, 0.85);
+  animation: blast-ring 0.55s ease-out forwards;
+}
+
+.blast.bomb .blast-flash {
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.8), rgba(255, 208, 120, 0.38) 42%, transparent 72%);
+  animation: blast-fade 0.42s ease-out forwards;
+}
+
+@keyframes blast-ring {
+  from {
+    transform: scale(0.2);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+}
+
+@keyframes blast-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 .gem-badge {
   position: absolute;
   inset: 0;

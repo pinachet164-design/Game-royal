@@ -1,4 +1,4 @@
-import type { Board, Tile } from './types';
+import type { Board, Special, Tile } from './types';
 import { gemSvg } from '../ui/gems';
 
 export class BoardView {
@@ -7,6 +7,8 @@ export class BoardView {
   private h: number;
   private cellLayer: HTMLElement;
   private tileLayer: HTMLElement;
+  private fxLayer: HTMLElement;
+  private fxSeq = 0;
   private cellEls: HTMLElement[] = [];
   private tiles = new Map<number, HTMLElement>();
   private byIndex: (HTMLElement | null)[] = [];
@@ -35,6 +37,10 @@ export class BoardView {
     this.tileLayer = document.createElement('div');
     this.tileLayer.className = 'tile-layer';
     root.appendChild(this.tileLayer);
+
+    this.fxLayer = document.createElement('div');
+    this.fxLayer.className = 'fx-layer';
+    root.appendChild(this.fxLayer);
   }
 
   setJelly(layers: number[]) {
@@ -155,6 +161,91 @@ export class BoardView {
 
   flashClear(indices: number[]) {
     for (const idx of indices) this.byIndex[idx]?.classList.add('clearing');
+  }
+
+  /**
+   * Взрыв спецкамня: разноцветные молнии по ряду/столбцу или во все стороны
+   * для бомбы. Эффект живёт сам по себе и не трогает камни на доске.
+   */
+  blast(index: number, special: Special) {
+    if (index < 0 || (special !== 'row' && special !== 'col' && special !== 'bomb')) return;
+    const { w, h } = this;
+    const x = index % w;
+    const y = Math.floor(index / w);
+    const id = `fx${this.fxSeq++}`;
+    const el = document.createElement('div');
+
+    if (special === 'row' || special === 'col') {
+      const horizontal = special === 'row';
+      el.className = `blast line ${horizontal ? 'row' : 'col'}`;
+      el.style.left = horizontal ? '0' : `${(x / w) * 100}%`;
+      el.style.top = horizontal ? `${(y / h) * 100}%` : '0';
+      el.style.width = horizontal ? '100%' : `${100 / w}%`;
+      el.style.height = horizontal ? `${100 / h}%` : '100%';
+      const points = horizontal ? this.linePoints('h') : this.linePoints('v');
+      el.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <defs>${this.lightningGradient(id, !horizontal)}</defs>
+        <polyline class="bolt" pathLength="1" points="${points}" stroke="url(#${id})" />
+        <polyline class="bolt core" pathLength="1" points="${points}" />
+      </svg><span class="blast-flash"></span>`;
+    } else {
+      const x0 = Math.max(0, x - 1);
+      const y0 = Math.max(0, y - 1);
+      el.className = 'blast bomb';
+      el.style.left = `${(x0 / w) * 100}%`;
+      el.style.top = `${(y0 / h) * 100}%`;
+      el.style.width = `${((Math.min(w, x + 2) - x0) / w) * 100}%`;
+      el.style.height = `${((Math.min(h, y + 2) - y0) / h) * 100}%`;
+      const palette = ['#ff5470', '#ffb347', '#ffe66d', '#69f0a0', '#57c7ff', '#b487ff'];
+      let bolts = '';
+      for (let i = 0; i < 8; i++) {
+        const angle = (Math.PI * 2 * i) / 8 + (Math.random() - 0.5) * 0.35;
+        const points = this.boltPoints(angle, 60);
+        bolts += `<polyline class="bolt" pathLength="1" points="${points}" stroke="${palette[i % palette.length]}" />`;
+      }
+      el.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        ${bolts}
+        <polyline class="bolt core wide" pathLength="1" points="${this.boltPoints(Math.random() * Math.PI * 2, 46)}" />
+      </svg><span class="blast-ring"></span><span class="blast-flash"></span>`;
+    }
+
+    this.fxLayer.appendChild(el);
+    setTimeout(() => el.remove(), 640);
+  }
+
+  /** Ломаная от края до края клетки поперёк ряда/столбца. */
+  private linePoints(axis: 'h' | 'v'): string {
+    const points: string[] = [];
+    const segments = 8;
+    for (let i = 0; i <= segments; i++) {
+      const t = (i / segments) * 100;
+      const drift = i === 0 || i === segments ? 0 : (Math.random() - 0.5) * 34;
+      points.push(axis === 'h' ? `${t},${50 + drift}` : `${50 + drift},${t}`);
+    }
+    return points.join(' ');
+  }
+
+  /** Ломаная-молния из центра вбок под углом (viewBox 0..100). */
+  private boltPoints(angle: number, reach: number): string {
+    const points: string[] = [];
+    const segments = 5;
+    for (let i = 0; i <= segments; i++) {
+      const ratio = i / segments;
+      const swing = i === 0 || i === segments ? 0 : (Math.random() - 0.5) * 0.3;
+      const x = 50 + Math.cos(angle + swing) * reach * ratio;
+      const y = 50 + Math.sin(angle + swing) * reach * ratio;
+      points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    return points.join(' ');
+  }
+
+  /** Радужный градиент для штриха молнии. */
+  private lightningGradient(id: string, vertical: boolean): string {
+    const colors = ['#ff5470', '#ffb347', '#ffe66d', '#69f0a0', '#57c7ff', '#b487ff'];
+    const stops = colors
+      .map((color, i) => `<stop offset="${((i / (colors.length - 1)) * 100).toFixed(0)}%" stop-color="${color}" />`)
+      .join('');
+    return `<linearGradient id="${id}" x1="0" y1="0" x2="${vertical ? 0 : 1}" y2="${vertical ? 1 : 0}">${stops}</linearGradient>`;
   }
 
   shake(indices: number[]) {

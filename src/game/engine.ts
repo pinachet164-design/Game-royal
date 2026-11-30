@@ -197,9 +197,16 @@ export interface SimState {
   rng: () => number;
 }
 
+/** Сработавший спецкамень: по этим записям вью рисует взрыв на доске. */
+export interface Blast {
+  index: number;
+  special: Special;
+}
+
 export interface ClearStep {
   kind: 'clear';
   cleared: number[];
+  blasts: Blast[];
   spawned: { index: number; tile: Tile }[];
   board: Board;
   scoreGain: number;
@@ -283,7 +290,12 @@ function colorIndices(board: Board, color: number): number[] {
   return out;
 }
 
-function expandSpecials(board: Board, initial: Set<number>, forcedColor: number): Set<number> {
+function expandSpecials(
+  board: Board,
+  initial: Set<number>,
+  forcedColor: number,
+  blasts: Blast[] = [],
+): Set<number> {
   const clear = new Set(initial);
   const queue = [...initial];
   const fired = new Set<number>();
@@ -294,6 +306,7 @@ function expandSpecials(board: Board, initial: Set<number>, forcedColor: number)
     const tile = board.cells[idx];
     if (!tile || tile.special === 'none' || fired.has(idx)) continue;
     fired.add(idx);
+    blasts.push({ index: idx, special: tile.special });
 
     let extra: number[] = [];
     if (tile.special === 'row') extra = rowIndices(board, idx);
@@ -369,7 +382,8 @@ function cascade(state: SimState, initialClear: Set<number>, prefer: number[] = 
     }
     pending = new Set<number>();
 
-    const total = expandSpecials(state.board, clearSet, -1);
+    const blasts: Blast[] = [];
+    const total = expandSpecials(state.board, clearSet, -1, blasts);
 
     const collected = new Array<number>(6).fill(0);
     const jellyHits: number[] = [];
@@ -420,6 +434,7 @@ function cascade(state: SimState, initialClear: Set<number>, prefer: number[] = 
     steps.push({
       kind: 'clear',
       cleared: [...total],
+      blasts,
       spawned,
       board: state.board,
       scoreGain,
@@ -509,6 +524,29 @@ export function resolveAfterSwap(state: SimState, a: number, b: number): SwapRes
 
   const steps = cascade(state, extra, [b, a]);
   return { afterSwap, steps };
+}
+
+/**
+ * Финальный салют: ставит бомбу в случайную свободную клетку и сразу взрывает её.
+ * `board` — доска с уже лежащей бомбой, чтобы вью успело показать её до взрыва.
+ */
+export function dropBonusBomb(
+  state: SimState,
+): { index: number; tile: Tile; board: Board; steps: Step[] } | null {
+  const candidates: number[] = [];
+  state.board.cells.forEach((tile, idx) => {
+    if (tile && state.boxes[idx] === 0) candidates.push(idx);
+  });
+  if (candidates.length === 0) return null;
+
+  const index = candidates[Math.floor(state.rng() * candidates.length)];
+  const color = Math.floor(state.rng() * state.colors);
+  const tile = newTile(color, 'bomb');
+  state.board.cells[index] = tile;
+
+  const board = cloneBoard(state.board);
+  const steps = cascade(state, new Set([index]));
+  return { index, tile, board, steps };
 }
 
 export function resolveHammer(state: SimState, index: number): Step[] {
