@@ -9,6 +9,9 @@ export class BoardView {
   private tileLayer: HTMLElement;
   private fxLayer: HTMLElement;
   private fxSeq = 0;
+  /** Темп анимаций: длительности CSS и паузы JS считаются от одного числа. */
+  private motion = 1;
+  private activeFx: HTMLElement[] = [];
   private cellEls: HTMLElement[] = [];
   private tiles = new Map<number, HTMLElement>();
   private byIndex: (HTMLElement | null)[] = [];
@@ -41,8 +44,25 @@ export class BoardView {
     this.fxLayer = document.createElement('div');
     this.fxLayer.className = 'fx-layer';
     root.appendChild(this.fxLayer);
+
+    root.style.setProperty('--motion', '1');
   }
 
+  /**
+   * Задать темп анимаций: 1 — обычный, меньше — быстрее (салют).
+   * CSS-длительности масштабируются тем же --motion, поэтому эффекты
+   * доигрывают до конца, а не обрываются таймером на середине.
+   */
+  setPace(pace: number): number {
+    this.motion = Math.min(1.4, Math.max(0.45, pace));
+    this.root.style.setProperty('--motion', this.motion.toFixed(3));
+    return this.motion;
+  }
+
+  /** Длительность в миллисекундах с учётом темпа. */
+  private ms(base: number): number {
+    return Math.round(base * this.motion);
+  }
   setJelly(layers: number[]) {
     for (let i = 0; i < this.cellEls.length; i++) {
       const el = this.cellEls[i];
@@ -67,7 +87,7 @@ export class BoardView {
         cell.appendChild(el);
       } else if (!hasBox && boxEl) {
         boxEl.classList.add('box-break');
-        setTimeout(() => boxEl.remove(), 300);
+        setTimeout(() => boxEl.remove(), this.ms(320));
       }
 
       this.byIndex[i]?.classList.toggle('chained', (chains[i] ?? 0) > 0);
@@ -82,7 +102,7 @@ export class BoardView {
     for (const idx of chainHits) {
       const el = this.byIndex[idx];
       el?.classList.add('chain-hit');
-      setTimeout(() => el?.classList.remove('chain-hit'), 260);
+      setTimeout(() => el?.classList.remove('chain-hit'), this.ms(300));
     }
   }
 
@@ -124,35 +144,53 @@ export class BoardView {
   render(board: Board) {
     const seen = new Set<number>();
     this.byIndex = new Array<HTMLElement | null>(board.cells.length).fill(null);
+    const fresh: HTMLElement[] = [];
 
     for (let idx = 0; idx < board.cells.length; idx++) {
       const tile = board.cells[idx];
       if (!tile) continue;
       seen.add(tile.id);
 
-      const x = idx % this.w;
-      const y = Math.floor(idx / this.w);
       let el = this.tiles.get(tile.id);
-
       if (!el) {
+        const x = idx % this.w;
+        const y = Math.floor(idx / this.w);
         el = this.makeTile(tile);
+        // старт над доской — дальше камень «падает» на своё место
         el.style.transform = `translate(${x * 100}%, ${(y - this.h) * 100}%)`;
         this.tileLayer.appendChild(el);
-        void el.offsetWidth;
+        fresh.push(el);
+      } else if (el.classList.contains('clearing')) {
+        // камень вернулся на доску (например, после отмены хода) — снимаем
+        // остатки анимации, иначе он навсегда останется уменьшенным
+        el.classList.remove('clearing');
       }
 
+      this.byIndex[idx] = el;
+      this.tiles.set(tile.id, el);
+    }
+
+    // один общий reflow на всю пачку новых камней вместо пересчёта
+    // раскладки на каждый камень — иначе доска заметно дёргается
+    if (fresh.length > 0) void this.tileLayer.offsetWidth;
+
+    for (let idx = 0; idx < board.cells.length; idx++) {
+      const tile = board.cells[idx];
+      if (!tile) continue;
+      const el = this.tiles.get(tile.id);
+      if (!el) continue;
+      const x = idx % this.w;
+      const y = Math.floor(idx / this.w);
       el.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
       el.dataset.special = tile.special;
       el.classList.toggle('chained', (this.chains[idx] ?? 0) > 0);
-      this.byIndex[idx] = el;
-      this.tiles.set(tile.id, el);
     }
 
     for (const [id, el] of [...this.tiles]) {
       if (seen.has(id)) continue;
       el.classList.add('gone');
       this.tiles.delete(id);
-      setTimeout(() => el.remove(), 240);
+      setTimeout(() => el.remove(), this.ms(240));
     }
 
     if (this.selectedIndex >= 0) this.byIndex[this.selectedIndex]?.classList.add('selected');
@@ -169,11 +207,15 @@ export class BoardView {
    */
   blast(index: number, special: Special) {
     if (index < 0 || (special !== 'row' && special !== 'col' && special !== 'bomb')) return;
+    const key = `${special}:${index}`;
+    // тот же взрыв уже играет — не плодим дубли молний поверх друг друга
+    if (this.fxLayer.querySelector(`[data-fx="${key}"]`)) return;
     const { w, h } = this;
     const x = index % w;
     const y = Math.floor(index / w);
     const id = `fx${this.fxSeq++}`;
     const el = document.createElement('div');
+    el.dataset.fx = key;
 
     if (special === 'row' || special === 'col') {
       const horizontal = special === 'row';
@@ -210,7 +252,16 @@ export class BoardView {
     }
 
     this.fxLayer.appendChild(el);
-    setTimeout(() => el.remove(), 640);
+    this.activeFx.push(el);
+    // ограничиваем число одновременных молний: десятки SVG с фильтрами
+    // роняют частоту кадров и анимации начинают «залипать»
+    while (this.activeFx.length > 9) this.activeFx.shift()?.remove();
+
+    setTimeout(() => {
+      el.remove();
+      const i = this.activeFx.indexOf(el);
+      if (i >= 0) this.activeFx.splice(i, 1);
+    }, this.ms(700));
   }
 
   /** Ломаная от края до края клетки поперёк ряда/столбца. */
@@ -253,7 +304,7 @@ export class BoardView {
       const el = this.byIndex[idx];
       if (!el) continue;
       el.classList.add('shake');
-      setTimeout(() => el.classList.remove('shake'), 320);
+      setTimeout(() => el.classList.remove('shake'), this.ms(340));
     }
   }
 

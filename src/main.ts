@@ -781,6 +781,9 @@ function buildLevel(id: number, trial?: DailyTrial) {
   };
 
   async function playSteps(steps: Step[], pace = 1) {
+    // тот же темп уходит в CSS, поэтому анимации не обрываются таймером
+    const tempo = view.setPace(pace);
+    const wait = (base: number) => sleep(Math.max(80, base * tempo));
     for (const step of steps) {
       if (!alive) return;
       if (step.kind === 'clear') {
@@ -802,15 +805,16 @@ function buildLevel(id: number, trial?: DailyTrial) {
         }
         score += step.scoreGain;
         refreshHud();
-        await sleep(200 * pace);
+        // дождаться, пока камни доиграют исчезновение, и только потом падать
+        await wait(210);
         if (!alive) return;
         view.render(step.board);
         view.setJelly(displayJelly);
         view.setObstacles(step.chains, step.boxes);
-        await sleep(70 * pace);
+        await wait(230);
       } else {
         view.render(step.board);
-        await sleep(190 * pace);
+        await wait(230);
       }
     }
   }
@@ -837,7 +841,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
   async function runBonus() {
     const total = moves;
     if (total <= 0) return;
-    const pace = total > 12 ? 0.3 : total > 6 ? 0.4 : 0.55;
+    const pace = total > 12 ? 0.45 : total > 6 ? 0.6 : 0.8;
     toast(`Неиспользованных ходов: ${total} — салют!`);
 
     for (let i = 0; i < total; i++) {
@@ -848,7 +852,8 @@ function buildLevel(id: number, trial?: DailyTrial) {
       refreshHud();
       view.render(bomb.board);
       view.setObstacles(state.chains, state.boxes);
-      await sleep(140 * pace);
+      // даём бомбе долететь до места, прежде чем она взорвётся
+      await sleep(Math.max(90, 240 * pace));
       if (!alive) return;
       view.blast(bomb.index, 'bomb');
       await playSteps(bomb.steps, pace);
@@ -892,7 +897,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
     }
     view.render(result.afterSwap);
     sfx.swap();
-    await sleep(190);
+    await sleep(230);
     moves -= 1;
     refreshHud();
     await playSteps(result.steps);

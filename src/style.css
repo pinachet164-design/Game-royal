@@ -493,6 +493,8 @@ h2,
 
 .board {
   position: relative;
+  /* общий темп анимаций доски; JS меняет его на время салюта */
+  --motion: 1;
   width: min(94vw, 460px, calc(100dvh - 260px));
   aspect-ratio: 1;
   border-radius: 22px;
@@ -576,13 +578,14 @@ h2,
   display: grid;
   place-items: center;
   padding: 2px;
-  transition: transform 0.22s cubic-bezier(0.25, 0.9, 0.3, 1);
+  transition: transform calc(0.22s * var(--motion, 1)) cubic-bezier(0.25, 0.9, 0.3, 1);
   will-change: transform;
+  backface-visibility: hidden;
 }
 
 .tile.gone {
   opacity: 0;
-  transition: opacity 0.2s ease;
+  transition: opacity calc(0.2s * var(--motion, 1)) ease;
 }
 
 .gem {
@@ -592,7 +595,8 @@ h2,
   display: grid;
   place-items: center;
   filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.5));
-  transition: transform 0.18s ease, opacity 0.18s ease, filter 0.18s ease;
+  transition: transform calc(0.18s * var(--motion, 1)) ease,
+    opacity calc(0.18s * var(--motion, 1)) ease, filter calc(0.18s * var(--motion, 1)) ease;
 }
 
 .gem-svg {
@@ -611,8 +615,10 @@ h2,
   filter: drop-shadow(0 0 12px rgba(255, 240, 180, 0.95)) brightness(1.15);
 }
 
-.tile.shake {
-  animation: shake 0.3s ease;
+/* Трясём содержимое камня, а не сам тайл: transform идёт на композитор,
+   и раскладка доски на каждом кадре не пересчитывается. */
+.tile.shake .gem {
+  animation: shake calc(0.3s * var(--motion, 1)) ease;
 }
 
 .tile.hint .gem {
@@ -656,13 +662,13 @@ h2,
 
 @keyframes shake {
   25% {
-    margin-left: -4px;
+    transform: translateX(-4px);
   }
   50% {
-    margin-left: 4px;
+    transform: translateX(4px);
   }
   75% {
-    margin-left: -2px;
+    transform: translateX(-2px);
   }
 }
 
@@ -696,7 +702,7 @@ h2,
   stroke-dashoffset: 1;
   vector-effect: non-scaling-stroke;
   filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.85));
-  animation: bolt-strike 0.52s ease-out forwards;
+  animation: bolt-strike calc(0.52s * var(--motion, 1)) ease-out forwards;
 }
 
 .blast .bolt.core {
@@ -736,7 +742,7 @@ h2,
   inset: -4% 0;
   background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0));
   mix-blend-mode: screen;
-  animation: blast-fade 0.4s ease-out forwards;
+  animation: blast-fade calc(0.4s * var(--motion, 1)) ease-out forwards;
 }
 
 .blast.line.col .blast-flash {
@@ -754,14 +760,14 @@ h2,
   border-radius: 50%;
   border: 3px solid rgba(255, 255, 255, 0.85);
   box-shadow: 0 0 18px 8px rgba(255, 196, 110, 0.75), inset 0 0 14px rgba(255, 255, 255, 0.85);
-  animation: blast-ring 0.55s ease-out forwards;
+  animation: blast-ring calc(0.55s * var(--motion, 1)) ease-out forwards;
 }
 
 .blast.bomb .blast-flash {
   inset: 0;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(255, 255, 255, 0.8), rgba(255, 208, 120, 0.38) 42%, transparent 72%);
-  animation: blast-fade 0.42s ease-out forwards;
+  animation: blast-fade calc(0.42s * var(--motion, 1)) ease-out forwards;
 }
 
 @keyframes blast-ring {
@@ -1418,7 +1424,7 @@ h2,
     inset 0 0 0 2px rgba(255, 222, 168, 0.4),
     inset 0 0 0 4px rgba(96, 58, 20, 0.55),
     0 3px 8px rgba(0, 0, 0, 0.55);
-  animation: box-in 0.28s ease;
+  animation: box-in calc(0.28s * var(--motion, 1)) ease;
 }
 
 .cell .box::before,
@@ -1437,11 +1443,11 @@ h2,
 }
 
 .cell .box.hit {
-  animation: box-hit 0.2s ease;
+  animation: box-hit calc(0.2s * var(--motion, 1)) ease;
 }
 
 .cell .box.box-break {
-  animation: box-break 0.3s ease forwards;
+  animation: box-break calc(0.3s * var(--motion, 1)) ease forwards;
 }
 
 @keyframes box-in {
@@ -1488,7 +1494,7 @@ h2,
 }
 
 .tile.chain-hit {
-  animation: chain-flash 0.26s ease;
+  animation: chain-flash calc(0.26s * var(--motion, 1)) ease;
 }
 
 @keyframes chain-flash {
