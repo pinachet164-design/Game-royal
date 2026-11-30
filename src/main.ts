@@ -842,6 +842,8 @@ function buildLevel(id: number, trial?: DailyTrial) {
     const total = moves;
     if (total <= 0) return;
     const pace = total > 12 ? 0.45 : total > 6 ? 0.6 : 0.8;
+    // темп салюта задаём сразу: от него же считаем полёт бомбы до взрыва
+    const tempo = view.setPace(pace);
     toast(`Неиспользованных ходов: ${total} — салют!`);
 
     for (let i = 0; i < total; i++) {
@@ -853,7 +855,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
       view.render(bomb.board);
       view.setObstacles(state.chains, state.boxes);
       // даём бомбе долететь до места, прежде чем она взорвётся
-      await sleep(Math.max(90, 240 * pace));
+      await sleep(Math.max(110, 240 * tempo));
       if (!alive) return;
       view.blast(bomb.index, 'bomb');
       await playSteps(bomb.steps, pace);

@@ -1,6 +1,13 @@
 import type { Board, Special, Tile } from './types';
 import { gemSvg } from '../ui/gems';
 
+/**
+ * Общая скорость анимаций доски: 1.3 — переходы заметно мягче базовых.
+ * Множитель применяется к темпу целиком, поэтому CSS и таймеры JS
+ * остаются синхронными при любой скорости.
+ */
+const BASE_PACE = 1.3;
+
 export class BoardView {
   private root: HTMLElement;
   private w: number;
@@ -10,7 +17,7 @@ export class BoardView {
   private fxLayer: HTMLElement;
   private fxSeq = 0;
   /** Темп анимаций: длительности CSS и паузы JS считаются от одного числа. */
-  private motion = 1;
+  private motion = BASE_PACE;
   private activeFx: HTMLElement[] = [];
   private cellEls: HTMLElement[] = [];
   private tiles = new Map<number, HTMLElement>();
@@ -45,7 +52,7 @@ export class BoardView {
     this.fxLayer.className = 'fx-layer';
     root.appendChild(this.fxLayer);
 
-    root.style.setProperty('--motion', '1');
+    root.style.setProperty('--motion', String(BASE_PACE));
   }
 
   /**
@@ -54,7 +61,7 @@ export class BoardView {
    * доигрывают до конца, а не обрываются таймером на середине.
    */
   setPace(pace: number): number {
-    this.motion = Math.min(1.4, Math.max(0.45, pace));
+    this.motion = Math.min(1.4, Math.max(0.45, pace)) * BASE_PACE;
     this.root.style.setProperty('--motion', this.motion.toFixed(3));
     return this.motion;
   }
