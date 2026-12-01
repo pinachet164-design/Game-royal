@@ -16,6 +16,7 @@ import { dailyReward, dailyTrial, trialReward, trialStreakBonus, type DailyTrial
 import { gemSvg } from './ui/gems';
 import { Sfx } from './audio';
 import { dailyStatus, dateKey, loadSave, persist, resetSave, trialStreak } from './save';
+import { starScoreFor } from './game/scoring';
 import { STORY, scenerySvg } from './story';
 import { HALLS, hallById, hallRewardLine, type Hall } from './halls';
 import type { Cell } from './game/types';
@@ -623,6 +624,10 @@ function buildLevel(id: number, trial?: DailyTrial) {
 
   let moves = level.moves;
   let score = 0;
+  /** Счёт, по которому считаются звёзды: база плюс салют с потолком. */
+  let starScore = 0;
+  /** Счёт до салюта; −1 — салют ещё не начинался. */
+  let saluteBase = -1;
   let busy = false;
   let finished = false;
   let alive = true;
@@ -677,15 +682,19 @@ function buildLevel(id: number, trial?: DailyTrial) {
     undoBtn.disabled = !undoSnapshot || busy || finished;
   }
 
+  function syncStarScore() {
+    starScore = saluteBase < 0 ? score : starScoreFor(saluteBase, score);
+  }
+
   function updateStarMeter() {
-    const reached = starLevel(level, score);
+    const reached = starLevel(level, starScore);
     smStars.forEach((star, index) => star.classList.toggle('on', index < reached));
     const from = reached === 0 ? 0 : level.starScores[reached - 1];
     const to = reached >= 3 ? from : level.starScores[reached];
     const ratio =
-      reached >= 3 ? 1 : Math.max(0, Math.min(1, (score - from) / Math.max(1, to - from)));
+      reached >= 3 ? 1 : Math.max(0, Math.min(1, (starScore - from) / Math.max(1, to - from)));
     smFill.style.width = `${Math.round(ratio * 100)}%`;
-    smLabel.textContent = reached >= 3 ? 'максимум' : `ещё ${formatScore(to - score)}`;
+    smLabel.textContent = reached >= 3 ? 'максимум' : `ещё ${formatScore(to - starScore)}`;
   }
 
   function refreshHud() {
@@ -744,6 +753,8 @@ function buildLevel(id: number, trial?: DailyTrial) {
     state.collected = snapshot.collected.slice();
     displayJelly.splice(0, displayJelly.length, ...snapshot.displayJelly);
     score = snapshot.score;
+    saluteBase = -1;
+    syncStarScore();
     moves = snapshot.moves;
     selected = -1;
     view.render(state.board);
@@ -804,6 +815,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
           sfx.crack();
         }
         score += step.scoreGain;
+        syncStarScore();
         refreshHud();
         // дождаться, пока камни доиграют исчезновение, и только потом падать
         await wait(210);
@@ -844,6 +856,9 @@ function buildLevel(id: number, trial?: DailyTrial) {
     const pace = total > 12 ? 0.45 : total > 6 ? 0.6 : 0.8;
     // темп салюта задаём сразу: от него же считаем полёт бомбы до взрыва
     const tempo = view.setPace(pace);
+    // с этого момента звёздный счёт добавляет только часть салюта
+    saluteBase = score;
+    syncStarScore();
     toast(`Неиспользованных ходов: ${total} — салют!`);
 
     for (let i = 0; i < total; i++) {
@@ -935,7 +950,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
   }
 
   async function runWin() {
-    const stars = Math.max(1, starLevel(level, score));
+    const stars = Math.max(1, starLevel(level, starScore));
     const reward = coinsForStars(stars);
 
     if (trial) {
