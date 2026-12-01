@@ -16,7 +16,7 @@ import { dailyReward, dailyTrial, trialReward, trialStreakBonus, type DailyTrial
 import { gemSvg } from './ui/gems';
 import { Sfx } from './audio';
 import { dailyStatus, dateKey, loadSave, persist, resetSave, trialStreak } from './save';
-import { starScoreFor } from './game/scoring';
+import { bonusForRun } from './game/scoring';
 import { STORY, scenerySvg } from './story';
 import { HALLS, hallById, hallRewardLine, type Hall } from './halls';
 import type { Cell } from './game/types';
@@ -623,11 +623,12 @@ function buildLevel(id: number, trial?: DailyTrial) {
   const displayJelly = level.jelly.slice();
 
   let moves = level.moves;
+  /** Сколько ходов выдано за партию: разница с `moves` — сколько сыграно. */
+  let granted = level.moves;
+  /** Единственный счёт партии: он же на табло, он же в звёздах и рекордах. */
   let score = 0;
-  /** Счёт, по которому считаются звёзды: база плюс салют с потолком. */
-  let starScore = 0;
-  /** Счёт до салюта; −1 — салют ещё не начинался. */
-  let saluteBase = -1;
+  /** Идёт розыгрыш оставшихся ходов: салют не добавляет очков, только цена хода. */
+  let salute = false;
   let busy = false;
   let finished = false;
   let alive = true;
@@ -682,19 +683,15 @@ function buildLevel(id: number, trial?: DailyTrial) {
     undoBtn.disabled = !undoSnapshot || busy || finished;
   }
 
-  function syncStarScore() {
-    starScore = saluteBase < 0 ? score : starScoreFor(saluteBase, score);
-  }
-
   function updateStarMeter() {
-    const reached = starLevel(level, starScore);
+    const reached = starLevel(level, score);
     smStars.forEach((star, index) => star.classList.toggle('on', index < reached));
     const from = reached === 0 ? 0 : level.starScores[reached - 1];
     const to = reached >= 3 ? from : level.starScores[reached];
     const ratio =
-      reached >= 3 ? 1 : Math.max(0, Math.min(1, (starScore - from) / Math.max(1, to - from)));
+      reached >= 3 ? 1 : Math.max(0, Math.min(1, (score - from) / Math.max(1, to - from)));
     smFill.style.width = `${Math.round(ratio * 100)}%`;
-    smLabel.textContent = reached >= 3 ? 'максимум' : `ещё ${formatScore(to - starScore)}`;
+    smLabel.textContent = reached >= 3 ? 'максимум' : `ещё ${formatScore(to - score)}`;
   }
 
   function refreshHud() {
@@ -753,8 +750,6 @@ function buildLevel(id: number, trial?: DailyTrial) {
     state.collected = snapshot.collected.slice();
     displayJelly.splice(0, displayJelly.length, ...snapshot.displayJelly);
     score = snapshot.score;
-    saluteBase = -1;
-    syncStarScore();
     moves = snapshot.moves;
     selected = -1;
     view.render(state.board);
@@ -814,8 +809,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
           view.hitObstacles(step.chainsHit, step.boxesHit);
           sfx.crack();
         }
-        score += step.scoreGain;
-        syncStarScore();
+        if (!salute) score += step.scoreGain;
         refreshHud();
         // дождаться, пока камни доиграют исчезновение, и только потом падать
         await wait(210);
@@ -847,8 +841,9 @@ function buildLevel(id: number, trial?: DailyTrial) {
   }
 
   /**
-   * Салют на финише: каждый неиспользованный ход становится бомбой, а очки
-   * за взрывы идут в итоговый счёт — и в звёзды.
+   * Салют на финише: каждый неиспользованный ход становится бомбой. Очки даёт
+   * не взрыв, а сам ход — непотраченные ходы стоят по среднему сыгранному ходу
+   * этой партии, и прибавка сразу попадает в единственный счёт партии.
    */
   async function runBonus() {
     const total = moves;
@@ -856,10 +851,12 @@ function buildLevel(id: number, trial?: DailyTrial) {
     const pace = total > 12 ? 0.45 : total > 6 ? 0.6 : 0.8;
     // темп салюта задаём сразу: от него же считаем полёт бомбы до взрыва
     const tempo = view.setPace(pace);
-    // с этого момента звёздный счёт добавляет только часть салюта
-    saluteBase = score;
-    syncStarScore();
-    toast(`Неиспользованных ходов: ${total} — салют!`);
+    // каскады бомб — только зрелище: в счёт они не идут, иначе итог решает случай
+    salute = true;
+    const bonus = bonusForRun(score, Math.max(1, granted - total), total);
+    score += bonus;
+    refreshHud();
+    toast(`Неиспользованных ходов: ${total} · +${formatScore(bonus)} очков`);
 
     for (let i = 0; i < total; i++) {
       if (!alive) return;
@@ -950,7 +947,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
   }
 
   async function runWin() {
-    const stars = Math.max(1, starLevel(level, starScore));
+    const stars = Math.max(1, starLevel(level, score));
     const reward = coinsForStars(stars);
 
     if (trial) {
@@ -1022,7 +1019,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
     openModal(
       `<div class="modal-stars">${starsMarkup(stars, 'lg')}</div>
        <h2>Победа!</h2>
-       <p class="muted">Уровень ${id} пройден · очки <b>${score}</b></p>
+       <p class="muted">Уровень ${id} пройден · очки <b>${formatScore(score)}</b></p>
        ${streakLine}
        <div class="reward">🪙 +${reward}</div>
        ${chestLine}
@@ -1056,6 +1053,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
             save.coins -= COST.moves;
             persist(save);
             moves += 5;
+            granted += 5;
             if (undoSnapshot) undoSnapshot.moves += 5;
             finished = false;
             refreshHud();
@@ -1086,6 +1084,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
           save.coins -= COST.moves;
           persist(save);
           moves += 5;
+          granted += 5;
           if (undoSnapshot) undoSnapshot.moves += 5;
           finished = false;
           refreshHud();
@@ -1229,6 +1228,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
         save.coins -= COST.moves;
         persist(save);
         moves += 5;
+        granted += 5;
         if (undoSnapshot) undoSnapshot.moves += 5;
         refreshHud();
         sfx.star(0);
