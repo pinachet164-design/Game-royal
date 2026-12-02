@@ -104,6 +104,7 @@ export function dailyTrial(date: string): DailyTrial {
   const layers = rng() < 0.3 ? 2 : 1;
   const jelly = jellyKind === 0 ? empty() : fillJelly(jellyKind, layers);
   const jellyCells = jelly.filter((value) => value > 0).length;
+  const jellyLayers = jelly.reduce((sum, value) => sum + value, 0);
 
   const boxCount = rng() < 0.45 ? 3 + Math.floor(rng() * 4) : 0;
   const boxes = boxCount > 0 ? scatter(boxCount, rng, []) : empty();
@@ -113,7 +114,9 @@ export function dailyTrial(date: string): DailyTrial {
   for (let i = 0; i < CELLS; i++) if (boxes[i] > 0) chains[i] = 0;
 
   let moves = 21 + Math.floor(rng() * 5);
-  if (jellyCells > 0) moves += 2;
+  /** Бюджет без надбавки за лёд: база порогов растёт тем же отношением. */
+  const baseMoves = moves;
+  if (jellyCells > 0) moves += 2 + Math.round(jellyLayers / 2);
   if (boxCount > 0) moves += 4;
   if (chainCount > 0) moves += 2;
 
@@ -124,7 +127,12 @@ export function dailyTrial(date: string): DailyTrial {
   const count = 14 + Math.floor(rng() * 3) * 6;
   objectives.push({ kind: 'collect', color, count });
 
-  const base = 1600 + jellyCells * 15 + boxCount * 30 + chainCount * 20;
+  // Счёт растёт вместе с бюджетом ходов (цена оставшихся ходов — доля от
+  // набранных), поэтому пороги масштабируем тем же отношением. Иначе после
+  // ходов за слои льда награда доставалась бы почти за любую победу.
+  const base = Math.round(
+    (1600 + jellyCells * 15 + boxCount * 30 + chainCount * 20) * (moves / baseMoves),
+  );
 
   const level: Level = {
     id: 0,

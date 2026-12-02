@@ -457,7 +457,8 @@ function goalMarkup(level: Level, state: SimState): string {
   return level.objectives
     .map((objective) => {
       if (objective.kind === 'jelly') {
-        return goalChip('jelly', '✦', state.jelly.filter((value) => value > 0).length);
+        // Цель льда считается в слоях: клетка в два слоя — это два попадания.
+        return goalChip('jelly', '✦', state.jelly.reduce((sum, value) => sum + value, 0));
       }
       if (objective.kind === 'box') {
         return goalChip('box', '📦', state.boxes.filter((value) => value > 0).length);
@@ -495,8 +496,8 @@ function levelGoalChips(level: Level): string {
   return level.objectives
     .map((objective) => {
       if (objective.kind === 'jelly') {
-        const cells = level.jelly.filter((value) => value > 0).length;
-        return `<span class="goal"><span class="goal-ico jelly">✦</span>лёд ×${cells}</span>`;
+        const layers = level.jelly.reduce((sum, value) => sum + value, 0);
+        return `<span class="goal"><span class="goal-ico jelly">✦</span>лёд ×${layers}</span>`;
       }
       if (objective.kind === 'box') {
         const cells = level.boxes.filter((value) => value > 0).length;
@@ -947,8 +948,11 @@ function buildLevel(id: number, trial?: DailyTrial) {
   }
 
   async function runWin() {
-    const stars = Math.max(1, starLevel(level, score));
-    const reward = coinsForStars(stars);
+    const stars = starLevel(level, score);
+    // Награда, серия и сундук — только за первое прохождение уровня:
+    // забег на повтор — это не печатный станок монет и сундуков.
+    const firstClear = save.unlocked <= id;
+    const reward = firstClear ? coinsForStars(stars) : 0;
 
     if (trial) {
       const firstToday = save.trial.last !== trial.date;
@@ -991,17 +995,19 @@ function buildLevel(id: number, trial?: DailyTrial) {
       return;
     }
 
-    save.coins += reward;
     save.stars[id] = Math.max(save.stars[id] ?? 0, stars);
-    save.unlocked = Math.min(LEVEL_COUNT, Math.max(save.unlocked, id + 1));
-    save.streak += 1;
-    save.bestStreak = Math.max(save.bestStreak, save.streak);
-    save.chestProgress += 1;
     let chestEarned = false;
-    if (save.chestProgress >= CHEST_WINS) {
-      save.chestProgress = 0;
-      save.chests += 1;
-      chestEarned = true;
+    if (firstClear) {
+      save.coins += reward;
+      save.unlocked = Math.min(LEVEL_COUNT, Math.max(save.unlocked, id + 1));
+      save.streak += 1;
+      save.bestStreak = Math.max(save.bestStreak, save.streak);
+      save.chestProgress += 1;
+      if (save.chestProgress >= CHEST_WINS) {
+        save.chestProgress = 0;
+        save.chests += 1;
+        chestEarned = true;
+      }
     }
     persist(save);
 
@@ -1011,17 +1017,24 @@ function buildLevel(id: number, trial?: DailyTrial) {
     if (!alive) return;
 
     const streakLine =
-      save.streak > 1 ? `<p class="streak-line">🔥 Серия побед: ${save.streak}</p>` : '';
-    const chestLine = chestEarned
-      ? `<p class="chest-line">🎁 Сундук за серию! Забери его на карте</p>`
-      : `<p class="muted small">Сундук: ${save.chestProgress} / ${CHEST_WINS} побед</p>`;
+      firstClear && save.streak > 1
+        ? `<p class="streak-line">🔥 Серия побед: ${save.streak}</p>`
+        : '';
+    const rewardLine = firstClear
+      ? `<div class="reward">🪙 +${reward}</div>`
+      : `<p class="muted small">Повторное прохождение · награда только за первое</p>`;
+    const chestLine = !firstClear
+      ? ''
+      : chestEarned
+        ? `<p class="chest-line">🎁 Сундук за серию! Забери его на карте</p>`
+        : `<p class="muted small">Сундук: ${save.chestProgress} / ${CHEST_WINS} побед</p>`;
 
     openModal(
       `<div class="modal-stars">${starsMarkup(stars, 'lg')}</div>
        <h2>Победа!</h2>
        <p class="muted">Уровень ${id} пройден · очки <b>${formatScore(score)}</b></p>
        ${streakLine}
-       <div class="reward">🪙 +${reward}</div>
+       ${rewardLine}
        ${chestLine}
        <button class="btn primary" data-act="next">${id < LEVEL_COUNT ? 'Следующий уровень' : 'К карте'}</button>
        <button class="btn ghost" data-act="map">К карте</button>`,
