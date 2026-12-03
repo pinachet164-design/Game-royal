@@ -709,6 +709,10 @@ function buildLevel(id: number, trial?: DailyTrial) {
   }
   refreshHud();
 
+  // Расклад без ходов может выпасть уже на сборке: тогда перемешиваем сразу,
+  // иначе игрок упирается в тупик ещё до первого свайпа.
+  if (!hasMoves(state.board, state.chains, state.boxes)) void autoShuffle();
+
   /** Подсвечивает возможный ход; false — если показать нечего. */
   function showHint(): boolean {
     if (busy || finished || !alive || hammerMode) return false;
