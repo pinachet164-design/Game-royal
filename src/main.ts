@@ -903,7 +903,13 @@ function buildLevel(id: number, trial?: DailyTrial) {
     if (busy) return;
     busy = true;
     toast('Ходов нет — перемешиваем!');
-    state.board = freshBoard();
+    // Пересдаём с тем же генератором уровня, пока не выпадет доска с ходами:
+    // у испытания дня генератор задан датой, поэтому расклад остаётся общим
+    // для всех игроков, но мёртвым второй раз подряд уже не будет.
+    for (let attempt = 0; attempt < 32; attempt++) {
+      state.board = freshBoard();
+      if (hasMoves(state.board, state.chains, state.boxes)) break;
+    }
     view.render(state.board);
     view.setObstacles(state.chains, state.boxes);
     await sleep(320);
