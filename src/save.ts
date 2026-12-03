@@ -1,8 +1,11 @@
+import { LEVEL_COUNT } from './game/levels';
 import { HALLS } from './halls';
 
 export interface SaveData {
   stars: Record<number, number>;
   unlocked: number;
+  /** Уровни, пройденные хотя бы раз: награда за них больше не выдаётся. */
+  cleared: number[];
   coins: number;
   sound: boolean;
   streak: number;
@@ -26,6 +29,7 @@ function defaults(): SaveData {
   return {
     stars: {},
     unlocked: 1,
+    cleared: [],
     coins: 250,
     sound: true,
     streak: 0,
@@ -61,17 +65,41 @@ function cleanTrial(value: unknown): SaveData['trial'] {
   return { last: typeof raw.last === 'string' ? raw.last : '', stars, best, streak };
 }
 
+/**
+ * Пройденные уровни. У старых сейвов поля нет — восстанавливаем его из
+ * `unlocked`. Сравнивать с `unlocked` напрямую нельзя: на последнем уровне он
+ * упирается в LEVEL_COUNT, и повторная победа снова считалась бы первой.
+ */
+function cleanCleared(value: unknown, unlocked: number): number[] {
+  if (Array.isArray(value)) {
+    const out: number[] = [];
+    for (const item of value) {
+      const id = Number(item);
+      if (Number.isInteger(id) && id >= 1 && id <= LEVEL_COUNT && !out.includes(id)) out.push(id);
+    }
+    return out.sort((left, right) => left - right);
+  }
+  const out: number[] = [];
+  for (let id = 1; id < unlocked; id++) out.push(id);
+  return out;
+}
+
 export function loadSave(): SaveData {
   try {
     const raw = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY);
     if (!raw) return defaults();
     const parsed = JSON.parse(raw) as Partial<SaveData>;
     const base = defaults();
+    const unlocked = Math.min(
+      LEVEL_COUNT,
+      Math.max(1, Math.floor(Number(parsed.unlocked ?? 1)) || 1),
+    );
     return {
       ...base,
       ...parsed,
       stars: { ...(parsed.stars ?? {}) },
-      unlocked: Math.max(1, parsed.unlocked ?? 1),
+      unlocked,
+      cleared: cleanCleared(parsed.cleared, unlocked),
       daily: { ...base.daily, ...(parsed.daily ?? {}) },
       seenScenes: [...(parsed.seenScenes ?? [])],
       halls: cleanHalls(parsed.halls),

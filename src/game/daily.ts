@@ -134,6 +134,13 @@ export function dailyTrial(date: string): DailyTrial {
     (1600 + jellyCells * 15 + boxCount * 30 + chainCount * 20) * (moves / baseMoves),
   );
 
+  // Во сколько раз победный счёт обычно больше `base`. Замер: 40 дат × 40
+  // партий; счёт побед относится к base как 2.4 (5-й процентиль), 2.85 (10-й),
+  // 4.3 (40-й), 8.3 (80-й). Пороги по этим долям дают примерно 10% побед без
+  // звёзд, по ~30% на одну и две и ~20% на три — иначе пороги 1×/1.5×/2.1× лежали
+  // ниже любой победы, и 3★ доставались почти за каждую (98% замеренных побед).
+  const STAR_SHARE: [number, number, number] = [2.85, 4.3, 8.3];
+
   const level: Level = {
     id: 0,
     chapter,
@@ -143,7 +150,11 @@ export function dailyTrial(date: string): DailyTrial {
     chains,
     boxes,
     objectives,
-    starScores: [base, Math.round(base * 1.5), Math.round(base * 2.1)],
+    starScores: [
+      Math.round(base * STAR_SHARE[0]),
+      Math.round(base * STAR_SHARE[1]),
+      Math.round(base * STAR_SHARE[2]),
+    ],
   };
 
   return { date, seed, boardSeed: (seed ^ 0x5f356495) >>> 0, level };

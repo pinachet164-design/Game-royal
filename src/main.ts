@@ -951,7 +951,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
     const stars = starLevel(level, score);
     // Награда, серия и сундук — только за первое прохождение уровня:
     // забег на повтор — это не печатный станок монет и сундуков.
-    const firstClear = save.unlocked <= id;
+    const firstClear = !save.cleared.includes(id);
     const reward = firstClear ? coinsForStars(stars) : 0;
 
     if (trial) {
@@ -999,6 +999,7 @@ function buildLevel(id: number, trial?: DailyTrial) {
     let chestEarned = false;
     if (firstClear) {
       save.coins += reward;
+      save.cleared.push(id);
       save.unlocked = Math.min(LEVEL_COUNT, Math.max(save.unlocked, id + 1));
       save.streak += 1;
       save.bestStreak = Math.max(save.bestStreak, save.streak);
