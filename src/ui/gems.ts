@@ -22,11 +22,15 @@ const SHAPES: string[] = [
   '<polygon points="50,5 89,27 89,73 50,95 11,73 11,27"/>',
 ];
 
+// Один и тот же камень рисуется на доске десятки раз: id градиента обязан
+// быть уникальным, иначе `<defs>` дублируются и браузер может взять чужой.
+let gradientSeq = 0;
+
 export function gemSvg(index: number): string {
   const i = ((index % GEMS.length) + GEMS.length) % GEMS.length;
   const gem = GEMS[i];
   const shape = SHAPES[i];
-  const id = `gem-grad-${i}`;
+  const id = `gem-grad-${gradientSeq++}`;
   return `<svg viewBox="0 0 100 100" class="gem-svg" aria-hidden="true">
     <defs>
       <radialGradient id="${id}" cx="34%" cy="26%" r="82%">

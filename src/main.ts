@@ -186,6 +186,9 @@ function playScene(chapter: number, onDone: () => void) {
 }
 
 function showMap() {
+  // Перерисовка карты на месте (звук, сундук, бонус) не должна сбрасывать
+  // прокрутку и прыгать на текущий уровень — даём карте уже стоять на экране.
+  const mapWasOpen = !!app.querySelector('.map');
   app.className = 'screen map-screen';
   const daily = dailyStatus(save);
   const chestReady = save.chests > 0;
@@ -253,7 +256,7 @@ function showMap() {
 
   const mapBody = app.querySelector<HTMLElement>('.map-body')!;
   const current = app.querySelector<HTMLElement>('.level-node.current');
-  if (current) {
+  if (current && !mapWasOpen) {
     requestAnimationFrame(() => current.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior }));
   }
 
@@ -891,11 +894,16 @@ function buildLevel(id: number, trial?: DailyTrial) {
   }
 
   async function autoShuffle() {
+    // busy держит доску до конца перемешивания: иначе свайп во время
+    // перерисовки применяется к новой доске, а рендер затирает его.
+    if (busy) return;
+    busy = true;
     toast('Ходов нет — перемешиваем!');
     state.board = freshBoard();
     view.render(state.board);
     view.setObstacles(state.chains, state.boxes);
     await sleep(320);
+    busy = false;
   }
 
   async function doSwap(a: number, b: number) {
